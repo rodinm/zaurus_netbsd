@@ -46,7 +46,6 @@ fi
 # the exported tree replaces everything but .git
 find "${REPO}" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 git -C "${ROOT_DIR}" archive --format=tar HEAD | tar -x -C "${REPO}"
-rm -f "${REPO}/CLAUDE.md"
 
 # what must never be published
 bad=$(cd "${REPO}" && find . -path ./.git -prune -o -type f \( -iname '*.wad' -o -iname '*.nes' \
