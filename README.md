@@ -20,6 +20,16 @@ and a music player.
 - System updates without rewriting the card (`inbox/update/` on the FAT)
 - Built on a Mac from NetBSD's release sources, tested in QEMU (`-M spitz`)
 
+## Screenshots
+
+| Desktop (`pda_home`) | Game Catalog (`pda_games`) |
+|---|---|
+| ![Desktop](docs/screenshots/desktop.png) | ![Game Catalog](docs/screenshots/games.png) |
+| **NES (`InfoNES`)** | **Doom (`doomgeneric`)** |
+| ![NES](docs/screenshots/nes.png) | ![Doom](docs/screenshots/doom.png) |
+| **Fallout 1 (`Fallout CE`)** | **Files (`nnn`)** |
+| ![Fallout 1](docs/screenshots/fallout.png) | ![Files](docs/screenshots/files.png) |
+
 ## Status
 
 A hobby project. It runs on the author's own C860 and is used there. Many parts were
@@ -60,6 +70,31 @@ the Sharp terminal. The user guide is [docs/GUIDE.en.md](docs/GUIDE.en.md).
 Your own game data goes into `inbox/` on the card's FAT partition, readable on any
 computer: `doom1.wad`, `*.nes`, Fallout's `master.dat`, `critter.dat` and `data/` in
 `inbox/fallout1/`. NetBSD picks them up at the next boot.
+
+## Turning the public image into a full setup
+
+The public image ships without commercial game data and defaults to UTC, using
+Freedoom for Doom and a single test ROM for NES. You can turn it into a full
+setup in two ways:
+
+1. **Without rebuilding (via the card's FAT partition `ZAURUS`):**
+   Mount the CF card on any computer and copy your files to the FAT partition:
+   - **Doom:** put `doom1.wad` (or another IWAD) into `inbox/` — NetBSD moves it to
+     `/games/doom/` on the next boot.
+   - **NES:** put `*.nes` ROMs into `inbox/` — they are moved to `/games/roms/`.
+   - **Fallout 1:** put `master.dat`, `critter.dat` and `data/` into `inbox/fallout1/`
+     — NetBSD copies them to `/games/fallout1/` and applies the Zaurus configs
+     (`FALLOUT.CFG`, `F1_RES.INI`).
+   - **Music:** put `.mp3` or `.wav` files into `music/` on the FAT partition; the
+     Music card (4) plays them directly from there.
+   - **Saved games:** if migrating from another card, put `saves.tgz` into `inbox/`.
+   - **Time zone & preferences:** open the **Settings** card (5) on the desktop to set
+     your time zone, clock, brightness and idle timeouts.
+
+2. **By building a custom home image (`make` instead of `make public`):**
+   Place your files in `gamedata/` (`gamedata/doom/doom1.wad`, `gamedata/nes/*.nes`
+   or `*.zip`, `gamedata/fallout1/{master.dat,critter.dat,data/}`) and run `make`.
+   This builds `images/zaurus_cf.img` with all your game data preinstalled.
 
 ## Building
 

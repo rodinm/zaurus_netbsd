@@ -17,6 +17,16 @@
 - обновления без перезаписи карты (`inbox/update/` на FAT)
 - собирается на Mac из релизных исходников NetBSD, проверяется в QEMU (`-M spitz`)
 
+## Скриншоты
+
+| Рабочий стол (`pda_home`) | Каталог игр (`pda_games`) |
+|---|---|
+| ![Рабочий стол](docs/screenshots/desktop.png) | ![Каталог игр](docs/screenshots/games.png) |
+| **NES (`InfoNES`)** | **Doom (`doomgeneric`)** |
+| ![NES](docs/screenshots/nes.png) | ![Doom](docs/screenshots/doom.png) |
+| **Fallout 1 (`Fallout CE`)** | **Файлы (`nnn`)** |
+| ![Fallout 1](docs/screenshots/fallout.png) | ![Файлы](docs/screenshots/files.png) |
+
 ## Состояние
 
 Любительский проект: работает на C860 автора. Многое сначала написано и проверено в QEMU, а он
@@ -53,6 +63,30 @@ Sharp — [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md): установить `
 Свои данные игр — в `inbox/` на FAT-разделе карты (читается на любом компьютере): `doom1.wad`,
 `*.nes`, а `master.dat`, `critter.dat` и `data/` Fallout — в `inbox/fallout1/`. NetBSD разберёт их
 при следующей загрузке.
+
+## Как сделать из публичного образа полноценный
+
+В публичном образе нет коммерческих данных игр (для Doom используется Freedoom, для NES — один
+тестовый ROM) и выставлен часовой пояс UTC. Превратить его в полноценный можно двумя способами:
+
+1. **Без пересборки (через FAT-раздел `ZAURUS` записанной карты):**
+   Подключите CF-карту к компьютеру и скопируйте файлы на FAT-раздел:
+   - **Doom:** положите `doom1.wad` (или другой IWAD) в `inbox/` — при следующей загрузке система
+     перенесёт его в `/games/doom/`.
+   - **NES:** положите файлы `*.nes` в `inbox/` — они перенесутся в `/games/roms/`.
+   - **Fallout 1:** положите `master.dat`, `critter.dat` и папку `data/` в `inbox/fallout1/` —
+     система перенесёт их в `/games/fallout1/` и автоматически применит конфиги под Zaurus
+     (`FALLOUT.CFG`, `F1_RES.INI`).
+   - **Музыка:** положите `.mp3` или `.wav` в папку `music/` на FAT-разделе — карточка плеера (4)
+     играет их оттуда напрямую.
+   - **Сохранения:** при переносе с другой карты положите `saves.tgz` в `inbox/`.
+   - **Часовой пояс и настройки:** откройте карточку **Settings** (5) на рабочем столе и задайте
+     часовой пояс, время, яркость и тайм-ауты бездействия.
+
+2. **Сборка собственного образа с нуля (`make` вместо `make public`):**
+   Положите свои файлы в `gamedata/` (`gamedata/doom/doom1.wad`, `gamedata/nes/*.nes` или `*.zip`,
+   `gamedata/fallout1/{master.dat,critter.dat,data/}`) и запустите `make` — соберётся образ
+   `images/zaurus_cf.img` со всеми играми сразу.
 
 ## Сборка
 
