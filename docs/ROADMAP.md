@@ -1,561 +1,203 @@
-# План доработок zaurus_os
+# zaurus_os Roadmap
 
-Цель: образ 2 ГБ CF для Sharp Zaurus SL-C860 с NES-играми и портами старых PC-игр,
-проверенный в QEMU (`-M spitz`) и по чек-листу на реальном устройстве.
+Goal: a 2 GB CF card image for the Sharp Zaurus SL-C860 with NES games and ports of
+classic PC games, tested in QEMU (`-M spitz`) and via a checklist on real hardware.
 
-## План развития (02.11.2026)
-Состояние: все основные части есть (загрузка ~34 с, рабочий стол и планшетный режим, NES, Doom,
-Fallout, зарядка, обновления через `inbox`), но многое из последних недель на C860 ещё не проверено.
-Порядок — по пользе на устройстве и по тому, что открывает следующие шаги.
+## Development Plan (2026-11-02)
+Status: all core parts exist (~34 s boot, desktop and tablet mode, NES, Doom, Fallout,
+charging, `inbox` updates), though several recent changes are still awaiting C860
+hardware verification. Ordered by utility on the device and what unblocks the next steps.
 
-1. **Большая проверка на C860** (сейчас главное). На карте копятся обновления (Fallout с палитрой,
-   планшет, MK2, батарея, SD, время, X, выключение): один сеанс по чек-листу — время `date`, зарядка
-   (`battery.txt`), SD в `/sd`, бой MK2, Fallout (журнал и профиль), складывание экрана (`hingetest`),
-   выключение кнопкой питания и включение снова, время загрузки. Затем — исправления по логам.
-   02.11.2026 проверены загрузка, MK2 и Fallout (`run-20261102b`); осталось время `date`,
-   зарядка, SD и складывание экрана. Выключение через сон PXA255 (02.11) не просыпалось (03.11) —
-   переделано на выключение загрузчиком Sharp, проверить.
-2. **Питание**: выключение загрузчиком Sharp (03.11.2026, см. `docs/POWER.md`) — проверить на C860
-   (по бездействию и кнопкой; включение кнопкой питания); затем выключение при критической батарее; частота PXA255 200/300 МГц в простое и
-   «эко»-режим; позже — настоящий сон с сохранением памяти (W100, звук, CF после пробуждения).
-3. **Fallout — играбельность**. На C860 с перерисовкой по палитре (журнал `build/device_logs/run-20261102`):
-   вывод на экран в игре 0,1–1,3 млн пикселей за 10 с вместо ~60 млн, CPU простаивает 50–70 %, основной
-   поток ~0,2 с CPU в секунду вместо ~0,8. Профиль теперь: вывод в W100 (`write_rect`) 20 %, поиск
-   изменившихся цветов (`showPaletteChange`) 16 %, `Blit1to2` 10 %, `obj_find_next` 5 %. 02.11.2026
-   (`netbsd-video-tiles-and-fades.patch`, на C860 не проверено): места цветов циклов запоминаются по
-   плиткам (было 40 % CPU игры на карте), своё преобразование 8 → 16 бит, затемнения по времени
-   (по расчёту: два затемнения на переходе между картами по ~4 с → по 0,7 с), `block_for_tocks` спит. Дальше: вывод в W100 при прокрутке
-   (шина 14 МБ/с), `new_obj_id` (загрузка карт), память (своп на карте медленный); запись/загрузка игры,
-   музыка, полноэкранная клавиатура для диалогов. Затем Fallout 2 (32 МБ: по замерам памяти).
-4. **Данные без перезаписи карты**: `inbox` на SD-карте для больших файлов (данные игр, ROM), копирование
-   сохранений на SD; так приходят Fallout 2 и другие игры с данными.
-5. ~~**Удобство**~~ (03.11.2026, в QEMU проверено, на C860 — нет): карточка «Настройки» (время вместо
-   `date`, яркость, тайм-ауты `pda_idle`), портретный каталог игр, описания игр `.game` (серые пункты без
-   данных), руководство пользователя `docs/GUIDE.md` (клавиши, игры, обновления).
-6. **Игры**: NES в режиме 320×240 панели (быстрее вывод), Doom с музыкой, Wolf4SDL, OpenTyrian, SDLPoP,
-   ScummVM.
-7. **Система** (03.11.2026): ~~загрузка X~~ (в QEMU проверено), ~~звук 44,1 кГц~~ (исправлен
-   `pxa2x0_dmac_abort_xfer`, в QEMU проверено); часы в UTC, совпадёт ли время в прошивке Sharp —
-   проверить на C860.
-8. **Тесты и выпуск**: игровой тест Fallout в QEMU (ход по карте, запись), SD в QEMU, порядок прогонов
-   QEMU при нескольких сессиях; чек-лист C860, образ «с нуля» для новой карты, затем — NetBSD 11.
+1. **Full C860 hardware check** (top priority). Accumulated updates on the card
+   (Fallout palette/tiles, tablet mode, MK2, battery, SD, time, X, power-off) — one
+   checklist session: `date`, charging (`battery.txt`), SD in `/sd`, MK2 fight, Fallout
+   (log and profile), hinge folding (`hingetest`), power-button shutdown & power-on,
+   boot time. Fix any issues from the logs.
+   On 2026-11-02: verified boot, MK2, and Fallout (`run-20261102b`); remaining: `date`,
+   charging, SD, and hinge folding. PXA255 sleep-based power-off (2026-11-02) failed to
+   wake on 2026-11-03 — switched to Sharp boot loader power-off, needs verification.
+2. **Power**: Sharp boot loader power-off (2026-11-03, see `docs/POWER.md`) — verify
+   on C860 (idle and button; wake via power button); then critical-battery shutdown;
+   PXA255 200/300 MHz idle/eco frequency scaling; later — true suspend-to-RAM (W100,
+   audio, CF resume).
+3. **Fallout playability**. On the C860 with palette redraw (`build/device_logs/run-20261102`):
+   screen output in game dropped from ~60M to 0.1–1.3M pixels per 10 s, CPU idles
+   50–70%, main thread ~0.2 s CPU/s instead of ~0.8. Current profile: W100 output
+   (`write_rect`) 20%, palette change scan (`showPaletteChange`) 16%, `Blit1to2` 10%,
+   `obj_find_next` 5%. 2026-11-02 (`netbsd-video-tiles-and-fades.patch`, untested on C860):
+   cycle colour positions tracked per 32×8 tile (was 40% of game CPU on map), custom
+   8→16-bit blitter, time-based fades (~4 s per map transition fade → ~0.7 s),
+   `block_for_tocks` sleeps. Next: W100 scrolling output (14 MB/s bus), `new_obj_id`
+   (map load), memory/swap, save/load, music, full-screen keyboard for dialogues.
+   Then Fallout 2 (32 MB, measure memory).
+4. **Data without rewriting the card**: `inbox` on SD card for large files (game data,
+   ROMs), copying saves to SD; this enables Fallout 2 and other large-data games.
+5. ~~**Usability**~~ (2026-11-03, verified in QEMU, untested on C860): **Settings** card
+   (clock instead of `date`, brightness, `pda_idle` timeouts), portrait game catalog,
+   `.game` descriptors (greyed-out entries when data is missing), user guide (`docs/GUIDE.md`,
+   `docs/GUIDE.en.md`).
+6. **Games**: NES in 320×240 panel mode (faster output), Doom with music, Wolf4SDL,
+   OpenTyrian, SDLPoP, ScummVM.
+7. **System** (2026-11-03): ~~faster X startup~~ (verified in QEMU), ~~44.1 kHz audio~~
+   (fixed `pxa2x0_dmac_abort_xfer`, verified in QEMU); UTC clock vs Sharp ROM time —
+   verify on C860.
+8. **Tests & Release**: Fallout gameplay test in QEMU (walking, saving), SD in QEMU,
+   multi-session QEMU test ordering; C860 checklist, clean-slate image for a new card,
+   then NetBSD 11.
 
-## Публичная сборка, 17.11.2026
-Домашняя сборка не меняется, рядом — отдельная для публикации (`make public`, `PROFILE=public`):
-- свой корень `build/public/rootfs`, каждый раз с нуля (домашний `build/rootfs` копится и мог бы
-  принести старые файлы), образ `images/zaurus_cf_public.img`, FAT — `build/public/fat`;
-- ничего из `gamedata/`: ни ROM, ни Fallout, ни `doom1.wad`. Для Doom — Freedoom: Phase 1 0.13.0
-  (BSD, скачивается с проверкой sha256, карточка каталога `freedoom.game`, свои сохранения
-  `/games/saves/freedoom`); серый «Doom» подсказывает положить `doom1.wad` в `inbox/`;
-- часовой пояс UTC (дома — Москва).
+## Public Build (2026-11-17)
+The home build stays unchanged; a separate public build lives beside it (`make public`,
+`PROFILE=public`):
+- clean `build/public/rootfs` built from scratch every time, image `images/zaurus_cf_public.img`,
+  FAT `build/public/fat`;
+- nothing from `gamedata/`: no ROMs, no Fallout, no `doom1.wad`. Doom uses Freedoom:
+  Phase 1 0.13.0 (BSD, downloaded with sha256 verification, `freedoom.game`, saves in
+  `/games/saves/freedoom`); greyed-out "Doom" entry hints to place `doom1.wad` in `inbox/`;
+- UTC time zone (home uses Europe/Moscow).
 
-Заодно для обеих сборок:
-- `doom1.wad` убран из git в `gamedata/doom/` (в истории домашнего репозитория он остаётся,
-  поэтому публичный репозиторий — отдельный, `make export`);
-- `inbox/*.wad` → `/games/doom` (имя в нижнем регистре), после `inbox/fallout1` настройки
-  Fallout под Zaurus (`/usr/share/pda/fallout1`) кладутся поверх настроек копии; раньше
-  `fallout.cfg` и `f1_res.ini` ставились только при сборке с `gamedata/fallout1`;
-- шрифт `apps/pda/font_8x16.h` — это `vt220iso8x16` из NetBSD (BSD-4-Clause): добавлено
-  исходное уведомление;
-- `LICENSE` (BSD-2-Clause), `THIRD_PARTY.md`, лицензии SDL и doomgeneric в образе
-  (`/usr/pkg/share/doc`, `/games/doom`), `/usr/share/doc/zaurus_os`, на FAT — `LICENSE.txt`,
-  `THIRD_PARTY.md`, `GUIDE_EN.md`;
-- `README.md` по-английски (с таблицей «на C860 / в QEMU»), `README.ru.md`, `docs/GUIDE.en.md`;
-- `make release` (`scripts/07_release.sh`): проверка публичной сборки на данные игр, сжатый образ,
-  ядро, исходники с upstream-архивами, `SHA256SUMS`; `NETBSD_SOURCES=1` — ещё и наборы исходников
-  NetBSD.
+Also for both builds:
+- `doom1.wad` moved out of git into `gamedata/doom/` (stays in home repo history, so
+  the public repo is exported separately via `make export`);
+- `inbox/*.wad` → `/games/doom` (lowercased); after `inbox/fallout1`, Zaurus configs
+  (`/usr/share/pda/fallout1`) are applied on top;
+- `apps/pda/font_8x16.h` is NetBSD's `vt220iso8x16` (BSD-4-Clause notice added);
+- `LICENSE` (BSD-2-Clause), `THIRD_PARTY.md`, SDL and doomgeneric licences in image
+  (`/usr/pkg/share/doc`, `/games/doom`), `/usr/share/doc/zaurus_os`, and on FAT
+  (`LICENSE.txt`, `THIRD_PARTY.md`, `GUIDE_EN.md`);
+- English `README.md`, Russian `README.ru.md`, `docs/GUIDE.en.md`;
+- `make release` (`scripts/07_release.sh`): checks public build for game data, creates
+  compressed image, kernel, source tarball with upstream archives, `SHA256SUMS`;
+  `NETBSD_SOURCES=1` adds NetBSD source sets.
 
-## Зависание в «Настройках» и ревью, 03.11.2026 (вечер; в QEMU проверено, на C860 — нет)
-- **Зависание на C860**: при быстрой смене часа туда и обратно картинка застыла, кнопка питания не
-  отвечала. Короткое нажатие обрабатывает само ядро (`zkbd`), значит встало или упало ядро. В QEMU
-  не повторилось: сдвиги часов на недели, десятки быстрых нажатий; часы `pxartc` в ядре QEMU те же,
-  что на C860. Причина не найдена. Сделано:
-  - «Настройки» переставляют часы один раз — через 1,5 с после последнего нажатия или при выходе.
-    Раньше каждое нажатие делало `settimeofday` и запись в RTC.
-  - Текст паники и приглашение `db{0}>` видны поверх X (`patches/kernel-wsdisplay-panic-over-x.patch`).
-    Раньше консоль под X молчала, и паника выглядела как застывшая картинка. В QEMU консоль на
-    последовательном порту — там не проверить.
-  - Журналы загрузки, которая не завершилась (`messages.txt`, `Xorg.0.log`, `pdagui.log` и др.),
-    копируются на FAT при следующей, в её папке — `no-shutdown.txt`. В `battery.txt` раз в минуту
-    добавлены нагрузка, свободная память и время: видно, когда система встала.
-- **Ревью**: плеер (`apps/player/pda_player.c`) читает MP3 потоком (было — весь файл в память;
-  MP3 27 МБ играет при RSS 1,3 МБ), WAV — по блокам: LIST и прочие блоки пропускаются,
-  `WAVE_FORMAT_EXTENSIBLE`, 8/16/24/32 бит и float; ID3v2 пропускается. Список (`-l`, `-s N`),
-  клавиши (пробел, N/→, P/←, Q/Esc), `--bench` — скорость декодирования (в QEMU 3× быстрее
-  реального времени; на C860 — измерить, minimp3 считает с плавающей точкой). Карточка 4 играет
-  музыку из `music/` на FAT, `/sd/music` и `/games/music` (файлы `._*` от macOS пропускаются).
-  `04_build_kernel.sh` проверяет, что ядро C860 помещается в буфер `zbsdmod` (5 МБ, сейчас 72 %).
-  Остальное из ревью: сна нет (`docs/POWER.md`), QEMU ≠ C860 (известно), своп-файл 128 МБ на CF и
-  сборка только на macOS — оставлены.
+## Settings Hang Investigation & Review (2026-11-03 evening; verified in QEMU, untested on C860)
+- **C860 hang**: while changing the hour back and forth rapidly in Settings, the screen
+  froze and the power button stopped responding (short press is kernel-handled in `zkbd`,
+  so the kernel hung or panicked). Not reproduced in QEMU. Mitigations:
+  - Settings applies clock changes once — 1.5 s after the last press or on exit (previously
+    every press called `settimeofday` and wrote RTC).
+  - Panic text and `db{0}>` prompt now render over X (`patches/kernel-wsdisplay-panic-over-x.patch`).
+  - Incomplete-boot logs (`messages.txt`, `Xorg.0.log`, `pdagui.log`, etc.) are copied to
+    FAT on the next boot with `no-shutdown.txt`. `battery.txt` logs load, free memory,
+    and timestamp every minute.
+- **Review**:
+  - `apps/player/pda_player.c` streams MP3 (`minimp3`, ~1.3 MB RSS on a 27 MB MP3) and
+    reads WAV in blocks (skips LIST/ID3v2, supports `WAVE_FORMAT_EXTENSIBLE`, 8/16/24/32-bit
+    and float); playlist (`-l`, `-s N`), keys (Space, N/Right, P/Left, Q/Esc), `--bench`
+    (3× real time in QEMU). Card 4 plays from FAT `music/`, `/sd/music`, `/games/music`
+    (skipping macOS `._*` files).
+  - `04_build_kernel.sh` checks that `netbsd-ZAURUS_C860` fits in `zbsdmod`'s 5 MB buffer
+    (currently 72%).
 
-## Удобство и система, 03.11.2026 (обновление `build/update-20261103`, на C860 не проверено)
-- **«Настройки»** (`apps/pda/pda_settings.c`, карточка 5 «SETTINGS» или клавиша 5): дата и время
-  (`settimeofday` — ядро сразу пишет их в RTC, в UTC), часовой пояс (`/etc/localtime`), яркость,
-  громкость, сроки `pda_idle` (переписывает `/etc/pda_idle.conf`, `pkill -HUP`). Альбомный и
-  портретный вид. В заголовке рабочего стола часы; `pda_home` берёт пояс из `/etc/localtime` заново
-  после каждой программы (без `TZ` libc читает его один раз).
-- **Яркость сохраняется между загрузками** (`/var/db/pda_brightness`, `apps/pda/pda_dev.h`): её пишут
-  `pda_light()` («Настройки», −/+ на карточке 5) и `pda_idle` при приглушении и остановке (так
-  замечаются Fn+3/Fn+4); `pda_idle` ставит её при запуске. Громкость сохранял и раньше `mixerctl`
-  при выключении.
-- **Каталог игр**: игры, кроме NES, описаны файлами `/usr/share/pda/games/*.game` (`apps/pda/games`:
-  `name`, `info`, `run`, `dir`, `need`, `save`, `missing`). Без данных игра серая, в конце списка,
-  Enter показывает `missing`. Портретный вид — как у рабочего стола (`ui.h`: холст 480×640).
-- **Руководство** — `docs/GUIDE.md`, копия на FAT (`GUIDE.md`).
-- **Звук 44,1 кГц**: смена формата (`audiocfg set`) роняла ядро в `pxa2x0_dmac_abort_xfer`. Звук
-  выделяет передачу для записи через `kmem_alloc` (память не обнулена) и прерывает её при смене
-  формата, даже не запустив; прерывание брало мусор за идущую передачу и разыменовывало NULL из
-  пустой очереди (`patches/kernel-pxa2x0-dmac-abort.patch`). `rc.local` ставит 44100 Гц до
-  рабочего стола: игры дают 22050/44100, ядру больше не нужно пересчитывать частоту.
-- **Запуск X** (по `ktrace` в QEMU и `Xorg.0.log` с C860 от 28.10: X готов через 5,9 с после
-  `xinit`). Сделано:
-  - `protocol.txt` пустой. X перечитывал его с начала для каждого расширения: ~55 мс на каждое,
-    1,1 с на C860; в QEMU 285 → 6 мс.
-  - Правила XKB сокращены до одной раскладки (`rules/base`, полные — `base.full`). Раньше
-    1150 строк читались дважды; раскладка получается та же, байт в байт.
-  - Кеш `xkbcomp` — программа на C (`apps/tools/xkbcomp_cache.c`) вместо скрипта, который
-    запускал 7 процессов на каждую клавиатуру.
-  - Шрифты: каталог `fonts/pda` с 4 нужными шрифтами вместо `misc` на 370.
+## Usability & System (2026-11-03, `build/update-20261103`, untested on C860)
+- **Settings** (`apps/pda/pda_settings.c`, card 5 / key `5`): date & time (`settimeofday`
+  writes RTC in UTC), time zone (`/etc/localtime`), brightness, volume, `pda_idle` timeouts
+  (rewrites `/etc/pda_idle.conf`, sends `SIGHUP`). Landscape and portrait layouts.
+  `pda_home` re-reads `/etc/localtime` after each child app exits.
+- **Persistent brightness** (`/var/db/pda_brightness`, `apps/pda/pda_dev.h`): written by
+  `pda_light()` and `pda_idle` on dim/exit (capturing kernel Fn+3/Fn+4 changes), restored
+  by `pda_idle` at startup.
+- **Game catalog**: non-NES games are defined by `/usr/share/pda/games/*.game`
+  (`name`, `info`, `run`, `dir`, `need`, `save`, `missing`). Missing data shows greyed-out
+  at the bottom; Enter displays `missing`. Supports portrait layout (`ui.h` 480×640 canvas).
+- **44.1 kHz audio**: fixed `pxa2x0_dmac_abort_xfer` NULL-dereference panic on format
+  change (`patches/kernel-pxa2x0-dmac-abort.patch`). `rc.local` sets 44100 Hz before
+  desktop launch.
+- **Faster X startup**: empty `protocol.txt`, trimmed XKB `rules/base` (full in
+  `base.full`), C helper `apps/tools/xkbcomp_cache.c`, minimal `fonts/pda` (4 fonts
+  instead of 370). In QEMU: 0.23 s from Xorg start to keyboard ready (was ~1 s).
 
-  В QEMU от первой строки журнала X до готовой клавиатуры теперь 0,23 с (было ~1 с), на C860
-  ожидается ~2 с выигрыша.
+## System (2026-10-28, `build/update-20261028d`, untested on C860)
+- **Mortal Kombat II**: mapper 90 ignores bit 5 of `$D000`
+  (`patches/infones/mapper90-no-rom-nametables.patch`).
+- **Charging**: `logs/<boot>/battery.txt` logs `hw.zapm` and `apm` every minute.
+- **SD card**: `devpubd` (from `rc.local` after 20 s) + `/libexec/devpubd-hooks/50-sdcard`
+  mounts FAT partition of SD card at `/sd` via `dkctl addwedge` (tested in QEMU on `vnd`).
+- **X**: `scripts/lib/xorg_needed.py` replaces `libcrypto` (4.3 MB) with `libc` and
+  `libGL` (0.7 MB) with a 14 KB stub `libGLst.so` (310 symbols).
+- **Power off**: switched from PXA255 sleep (2026-11-02) to Sharp boot loader power-off
+  (2026-11-03, `patches/kernel-zaurus-c860-poweroff.patch`).
 
-## Система, 28.10.2026 (обновление `build/update-20261028d`, на C860 не проверено)
-- **Mortal Kombat II**: маппер 90 больше не берёт фон из ПЗУ по биту 5 `$D000`
-  (`patches/infones/mapper90-no-rom-nametables.patch`), бой на Mac с исправлением — полная сцена.
-- **Зарядка**: `logs/<загрузка>/battery.txt` — раз в минуту `hw.zapm` (батарея, температура, сеть,
-  состояние зарядки) и `apm`; для проверки — загрузиться с зарядкой и без.
-- **Часы**: в RTC C860 дата до 2021 года (NetBSD считает её неправдоподобной и берёт время из
-  файловой системы); часовой пояс — Москва, время задать один раз `date 202610281930` — NetBSD сразу
-  пишет его в RTC. Совпадёт ли с прошивкой Sharp (UTC или местное время) — проверить.
-- **SD-карта**: `devpubd` (из `rc.local`, через 20 с) и `/libexec/devpubd-hooks/50-sdcard` монтируют
-  FAT-раздел карты в `/sd`: ядро не берёт разделы из MBR карты (нет `DKWEDGE_METHOD_MBR`, включать
-  нельзя — разметит и CF с корнем), обработчик делает «клин» (`dkctl addwedge`) по `fdisk -S`.
-  Проверено в QEMU на `vnd` (карта QEMU spitz в слот не вставляется); на C860 — проверить.
-- **X**: Xorg называет `libcrypto` (4,3 МБ), не беря из неё ни одной функции, и `libGL` (0,7 МБ) только
-  для выключенного GLX: теперь `libc` вместо `libcrypto` и заглушка `libGLst.so` (14 КБ, 310 имён)
-  вместо `libGL` (`scripts/lib/xorg_needed.py`). На C860 до первой строки журнала X было 3 с чтения
-  с карты (~1,7 МБ/с).
-- **Звук 22050 Гц** аппаратно невозможен: у WM8731 ближайшая частота 44100; переход 48000 → 44100
-  сначала требует исправить `pxa2x0_dmac_abort_xfer`, выигрыш ~1 % CPU — отложено.
-- **Ядро C860 при загрузке** — ~5 с до `init`, почти всё ожидания оборудования (CF 0,7 с, ATA 0,5 с,
-  монтирование корня); удаление драйверов почти ничего не даст. 11 с в `exchange` в последних
-  загрузках — разовые: применение обновления и `fsck_msdos -y` FAT после выдёргивания батареи.
-- **Выключение питания** — 02.11.2026 через сон PXA255; 03.11 после выключения по бездействию
-  кнопка питания его не разбудила (только батарея), переделано: `halt -p` / удержание кнопки питания
-  гасят зелёный светодиод и сбрасывают процессор, загрузчик Sharp выключает устройство, как в Linux
-  (`patches/kernel-zaurus-c860-poweroff.patch`, на C860 не проверено, см. `docs/POWER.md`).
+## C860 Hardware Checks
+- **2026-11-02 (`run-20261102b`)**: boot time from kernel start dropped to **26.3 s**
+  (was 42 s: login/init 18.0 s, X 6.3 s, desktop 1.8 s). MK2 ran at 59.0–59.3 fps with
+  clean audio. Fallout ran two ~3 min sessions without hangs (<1 MB free RAM, swapping).
+- **2026-10-27 (`run-20261027b`)**: Fn volume/brightness, power key, Status & Files cards,
+  favourites, `qvgatest`, full-width NES, MK2 (59.5 fps) all worked. Found MK2 mapper 90
+  bit 5 `$D000` issue.
+- **2026-10-26 (`run-20261026`)**: Sharp ROM → zboot 44 s, NetBSD → desktop 50 s.
+  NES (Darkwing Duck, PAL): ~49.8/50 fps, clean audio. Doom (`-timedemo demo1`, 2i): 38 fps.
+  Found NES 2.0 mapper header bug (`patches/infones/rom-nes2-header-mapper.patch`).
 
-## Проверка на C860 (02.11.2026, `build/device_logs/run-20261102b`)
-- Ядро с выключением и планшетом встало через `inbox/update`, все загрузки чистые.
-- **Выключение** кнопкой питания: устройство гасло и потом включалось — 03.11 оказалось, что проверка
-  была ложно удачной (после выключения по бездействию сон не просыпался).
-- **Загрузка** (от старта ядра): 26,3 с (было 42): вход 18,0 с, X 6,3 с (было 10,6), рабочий стол 1,8 с.
-- **Mortal Kombat II:** 59,0–59,3 кадра/с, звук без провалов.
-- **Fallout:** два сеанса по ~3 мин без зависаний. Профиль как в `run-20261102` (`write_rect` 21 %,
-  `showPaletteChange` 12–16 %, `Blit1to2` 10 %); при прокрутке карты и в окнах вывод доходит до
-  15–20 млн пикселей за 10 с. Свободной памяти меньше 1 МБ, идёт своп.
-- Не проверены: время (`date` не выставляли, часы идут от времени ФС), зарядка (без кабеля), SD,
-  складывание экрана (`hingetest` не запускали).
+## Decisions
+- **NetBSD 10.2** (decided 2026-10-24): stay on 10.2 until C860 hardware bring-up is
+  complete; upgrade to NetBSD 11 later.
 
-## Проверка на C860 (27.10.2026, `build/device_logs/run-20261027b`)
-- Работают: Fn-клавиши громкости и яркости (и в играх), кнопка питания, карточки «Status» и «Files»,
-  избранное, `qvgatest`, NES на всю ширину, Mortal Kombat II запускается (59,5 кадра/с).
-- **Загрузка** (от старта ядра): 42 с (было 50); по секундомеру ~40 с. Ядро 6 с, `rc` 15,6 с, от конца
-  `rc` до входа **8,4 с** (`login` грузит PAM и через `pam_afslog` Kerberos и libcrypto), X 10,6 с
-  (из них 3,3 с до первой строки лога — загрузка Xorg и библиотек: libGL, libcrypto…), рабочий стол 1,9 с.
-  Самые долгие сценарии: `exchange` 3,8 с, `syslogd` 1,6, `mountall` 1,3, `network` 1,1, `ttys` 0,9.
-- **Батарея:** MAX1111 222 при A/C off → 100%; крышка «locked», charge-full 0.
-- **Петля** (`hingetest`): открыт — 0, при развороте мелькало 2 (SWB), при закрытии — 3 (SWA+SWB),
-  каждое лишь 1–2 с из 5 — повторить замер, держа положение дольше.
-- **Mortal Kombat II:** в бою правая часть сцены чёрная. Причина найдена (эмулятор на Mac с записью
-  обращений к мапперу): игра постоянно переключает бит 5 регистра `$D000` (таблицы фона из ПЗУ), у
-  маппера 90 он не действует, а InfoNES берёт фон из страниц ПЗУ (регистры `$B004–7` = 1). Исправление —
-  игнорировать бит у маппера 90 (отложено вместе с играми). Ещё не поддержаны `$C000/$C001/$C006`
-  (режимы IRQ) и `$D003`.
+## Stage 0. Repo & Reliable Tests — Done
+- [x] Git repo, `apps/` for custom code, `third_party/` for upstream
+- [x] Case-sensitive APFS volume `/Volumes/zaurus` (outside iCloud)
+- [x] QEMU boot-hang retry (`QemuVM.start_with_retry`, `_start_gui_vm`)
+- [x] Marker-based `exec_command`
+- [x] `Makefile` (`make`, `make test`, `make run`)
 
-## Проверка на C860 (26.10.2026, `build/device_logs/run-20261026`)
-- **Загрузка:** прошивка Sharp до zboot — 44 с (`netbsd-boot.log`); NetBSD до рабочего стола — 50 с:
-  ядро 6 с, `/etc/rc` 21 с (было 25: убранные сценарии стоили ~50 мс, время — у оставшихся), от конца
-  `rc` до `pdagui` 9 с (getty, login, `.profile`), X 12 с (3,4 с — первая компиляция раскладки,
-  дальше из кеша). Найдено: `atactl setstandby` в `rc.local` сразу усыплял CF — следующий шаг
-  ждал 2,2 с; самопроверка в `exchange` — ~5 с; `resize_*` — 1,5 с каждую загрузку; `dmesg | grep`
-  трижды при входе.
-- **NES** (Darkwing Duck, PAL, повтор 10 310 кадров): все режимы ~49,8 из 50 кадров/с, звук без
-  пропусков; показано кадров: 2i 93%, 2i wide 91%, 2 89%, 2 wide 87%. Профиль: вывод кадра в W100
-  50%, `InfoNES_DrawLine` 26%, процессор 6502 13%.
-- **Doom** (`-timedemo demo1`, 2i): 38 кадров/с, половина времени — запись в W100; со звуком плавно,
-  при поворотах (меняется весь экран) медленнее. Остальные прогоны оборвались раньше времени.
-- **Mortal Kombat II Special** (маппер 90, заголовок NES 2.0) — чёрный экран: InfoNES при ненулевых
-  байтах 12–15 брал только младшие 4 бита маппера (10 вместо 90).
+## Stage 1. Toolchain & Kernels from Source — Done
+- [x] Sysroot from `comp`/`xcomp` (`scripts/04_make_sysroot.sh`), `scripts/cross-cc.sh`
+- [x] `build.sh tools` with macOS patches (`patches/`)
+- [x] `ZAURUS_C860` and `ZAURUS_QEMU` kernels with DDB symbols
+- [x] Fixed QEMU PXA OS timer boot hang (`patches/qemu/` + `patches/kernel-saost-rearm-missed-match.patch`)
+- [x] Single QEMU kernel (serial console + `/etc/rc.d/pdagui`)
 
-Исправлено 26.10.2026 и отправлено на карту обновлением `inbox/update` (без перезаписи):
-`patches/infones/rom-nes2-header-mapper.patch`, NES на всю ширину по умолчанию (`wide = 1`),
-`rc.local` без немедленного сна CF (`setidle 120` через 90 с), самопроверка — в фоне через 45 с,
-`resize_*` выключаются после роста, модель C860 — файл `/var/run/zaurus_w100` вместо `dmesg`,
-`.hushlogin`, отметка `login` в `boottime.txt`.
+## Stage 2. CF Layout for Real C860 — Done
+- [x] MBR: partition 0 = FAT16 `ZAURUS` (64 MB, `zboot`, `zbsdmod.o`, `logs/`, `inbox/`, `music/`),
+      partition 1 = NetBSD 169 (`wd0a` starting at partition start for `zboot`, 128 MB `/swap`)
+- [x] First-boot auto-resize (`resize_disklabel` + `resize_root`) and WAPBL (`zaurus_firstboot`)
+- [x] First real C860 boot (2026-10-25): W100 display, keyboard, stylus, CF, WM8731 audio,
+      `zbsdmod` safe copy (`patches/kernel-zbsdmod-safe-kernel-copy.patch`)
+- [x] Sharp ROM packages `netbsd-boot` and `netbsd-autoboot` in `Documents/Install_Files`
+- [x] `inbox/` and `inbox/update/` + `inbox/rollback`
+- [ ] `inbox/` on SD card for large files
 
-## Дальнейший план (26.10.2026)
-Порядок — по пользе на устройстве и по тому, что открывает следующие шаги.
+## Stage 3. SDL & Ports — Done (Verified in QEMU)
+- [x] Cross-built SDL 1.2.15 (wscons + X11) and SDL2 2.30.9 (X11)
+- [x] `sdl2-selftest`, `sdl12-selftest` (`test_08`/`test_09`)
+- [x] Direct framebuffer output under X (`patches/sdl/SDL_zaurusfb.c`)
+- [ ] Optional SDL2 wscons backend
+- [ ] Per-game hardware audio rate (stage 5)
 
-1. ~~Проверить обновление на C860~~ — проверено 27.10.2026 (см. выше).
-2. **Режим 320×240 панели C860 для игр** — ядро сделано (26.10.2026, `patches/kernel-w100-qvga.patch`),
-   ждёт проверки на устройстве программой `qvgatest`: панель сама удваивает пиксели, игра пишет
-   вчетверо меньше данных в W100 (сейчас это половина времени NES и Doom), обновление экрана ~60 Гц
-   вместо ~26; кадр — в своей части видеопамяти, экран X после возврата цел. Затем — NES и Doom
-   в этом режиме.
-3. **NES дальше**: артефакт (по фото), D10 — `InfoNES_DrawLine` и 6502 по профилю; Doom — музыка,
-   если после п. 2 останется запас CPU.
-4. **Загрузка дальше** — сделано 27.10.2026 (в QEMU, ждёт замера на C860, этап 6б): вход без `login`,
-   9 сценариев `rc.d` — заглушки порядка, `syslogd` после рабочего стола, `exchange` без проверки FAT
-   и разбора inbox на пути загрузки. Дальше — X (загрузка Xorg с библиотеками с CF) и ядро. 44 с
-   прошивки Sharp из NetBSD не сократить (ядро Linux и монтирование jffs2).
-5. **PC-игры (этап 5)**: Fallout 1 CE (основная цель), затем Wolf4SDL, OpenTyrian, SDLPoP, ScummVM;
-   описания игр `.game` для каталога (данные пользователя, серые пункты без данных).
-6. **Интерфейс (этап 6)** — сделано 26.10.2026 (в QEMU): рабочий стол 3×2 с «Файлами» (nnn) и
-   «Состоянием» (батарея, громкость и яркость кнопками −/+), «Недавние»/«Избранное» в каталоге.
-   Осталось: описания игр `.game`, портретный каталог игр (рабочий стол — 28.10.2026, см. «Поворот экрана»).
-7. **Ядро и питание** — сделано 26.10.2026, ждёт проверки на C860 (`patches/kernel-zaurus-c860-keys-power-battery.patch`):
-   Fn+1/Fn+2 громкость и Fn+3/Fn+4 яркость в ядре (работают в X и в играх), кнопка питания (коротко —
-   экран, 1 с — выключение через `powerd`), батарея и сеть в `zapm`/`apm` (только показ: зарядкой NetBSD
-   пока не управляет), положение петли — `sysctl hw.zkbd.hinge` (сырые значения, смысл измерить: `hingetest`).
-   Проверено на C860 27.10.2026. **Зарядка** — сделано 27.10.2026, ждёт проверки на C860: `zapm` по
-   образцу Linux (`sharpsl_pm.c`, `corgi_pm.c`), `hw.zapm`, «charging» в «Status», выключение при пустой
-   батарее (`pda_idle`).
-   Поворот экрана по петле — 28.10.2026 (см. «Поворот экрана»), ждёт проверки на C860.
-   Осталось: драйвер звука
-   (`pxa2x0_dmac_abort_xfer`; у WM8731 нет 22050 Гц — ближайшая 44100), частота PXA255 («эко»),
-   часы (RTC хранит время Sharp — 2015 год: задать `date` в NetBSD, при выключении оно запишется в RTC).
-8. **Проверка и выпуск (этап 7)**: полный прогон в QEMU (каждая игра через `sendkey`), чек-лист C860,
-   руководство пользователя (клавиши, как добавлять игры, обновление), затем — NetBSD 11.
+## Power Management (`docs/POWER.md`)
+- [x] Level 1: `pda_idle` (backlight dim/off, auto power-off), `atactl` for CF
+- [ ] Power-off on C860 via Sharp boot loader (2026-11-03, untested on hardware)
+- [x] Battery/charging in `zapm` (MAX1111, GPIO), critical-battery shutdown (2026-10-27, untested on C860)
+- [x] Power button → `powerd`; Fn brightness (verified on C860 2026-10-27)
+- [ ] PXA255 200/300/400 MHz frequency scaling; true suspend-to-RAM (optional)
 
-Ждут решения пользователя: SD-карта для больших файлов, загрузка свободных homebrew-игр,
-рукописный ввод (отложен), прошивка загрузчика вместо Sharp (не рекомендуется).
+## Stage 4. NES & Doom
+- [x] PeakRacing/nes SDL 1.2 port (`apps/nes/zaurus_port.c`, `nes-accurate` fallback)
+- [x] InfoNES primary port (`apps/nes/infones_zaurus.cpp`) with direct W100 output,
+      `/dev/audio` pacing, PAL 50 Hz (`patches/infones/pal-timing.patch`), save states
+      (`infones_mark.cpp`), replay/benchmark (`NES_RECORD`/`NES_REPLAY`), `SIGPROF` profiling
+- [x] Game catalog `pda_games` with `SAVE` badges and `/games/.state` (FAV / LAST)
+- [x] Doom (`doomgeneric`) with direct W100 output (`DOOM_SCALE=full`) and `i_sound_zaurus.c`
+- [ ] D10/D11/D12: InfoNES hot-path optimization, DMA to W100, Doom OPL music
+- [ ] Homebrew NES download script
 
-## Принятые решения
-- **NetBSD 10.2**, не 11.0 (решение 24.10.2026): для 10.2 всё скачано и проверено, порт zaurus
-  экспериментальный, лишняя неизвестная на первой проверке на железе не нужна. Переход на 11 —
-  позже, сменой `NETBSD_VERSION` и ветки `src`, когда 10.2 заработает на C860.
+## Stage 5. PC Games
+- [x] **Fallout 1** (`fallout1-ce` via `scripts/build_fallout1.sh` and `patches/fallout1/`):
+      unlocked `.dat` byte reads (84 s → 14 s CPU), MVE `getOffset()` fix & sleep sync,
+      integer audio mixer, 16-bit surface blitter with 32×8 cycle tiles & time-based fades,
+      stylus touch mode + Menu = right-click
+- [ ] Verify `netbsd-video-tiles-and-fades.patch` on C860, optimize `new_obj_id()`, Fallout 2
+- [ ] Candidates: Wolf4SDL, OpenTyrian, ScummVM 1.x, SDLPoP
 
-## Этап 0. Порядок и надёжные тесты — готово
-- [x] git-репозиторий, свои программы в `apps/`, upstream в `third_party/`
-- [x] проект на case-sensitive томе `/Volumes/zaurus` (вне iCloud)
-- [x] перезапуск QEMU при зависании загрузки (`QemuVM.start_with_retry`, `_start_gui_vm`)
-- [x] `exec_command` ждёт маркер, а не приглашение shell
-- [x] `Makefile` (`make`, `make test`, `make run`), README переписан
-- [x] пересобрать образ на новом томе и прогнать тесты
+## Stage 6. UI, Tablet Mode & Fast Boot
+- [x] `pda_home` 3×2 desktop, `pda_settings`, `nnn` 4.9 file manager, `pda_player`
+- [x] Tablet mode (`patches/kernel-zaurus-c860-tablet-hinge.patch`): 2×3 portrait canvas in
+      `pda_home`, side jog/OK support, `TURN 180`, lid-close screen off
+- [ ] Verify tablet mode on C860 (`hingetest`); portrait mode for `pda_games`; SD card mounting
+- [x] Fast boot: `boottime`, `trim_rcd.py` (30 `rc.d` scripts + stubs), `pdalogin`,
+      `xkbcomp_cache`, `libGLst.so`, deferred `fsck_msdos`
+- [ ] Strip unused drivers from `ZAURUS_C860`
 
-## Этап 1. Тулчейн и ядра из исходников — готово
-- [x] sysroot из сетов `comp`/`xcomp` (`scripts/04_make_sysroot.sh`), сборка через `scripts/cross-cc.sh`
-- [x] пересобрать pda_home, плеер, infones, Doom через sysroot; убрать самодельный crt0
-- [x] полный набор инструментов `build.sh tools` (патчи для macOS в `patches/`)
-- [x] ядра `ZAURUS_C860` (PXA250, w100lcd, WM8731, root on wd0a, без USB/сети) и `ZAURUS_QEMU`
-      (spitz) с символами для DDB; удалить `patch_kernel.py`
-- [x] найти причину зависания загрузки после `uhub0` через DDB — баг таймера PXA в QEMU, патч в `patches/qemu/`
-- [x] второй путь гонки — в ядре: перевзвод таймера после опоздавшего тика без проверки
-      (`patches/kernel-saost-rearm-missed-match.patch`); часы гостя больше не встают
-- [x] убрать из `02_create_image.sh` удаление файлов с пробелом в имени (`find -name "* *" -delete`)
-- [x] убрать отключение экранов в `wscons.conf` и проверить в QEMU: «kernel data abort» не повторяется
-- [x] одно ядро для QEMU: консоль на serial, рабочий стол через `/etc/rc.d/pdagui`
-
-## Этап 2. Разметка CF для настоящего C860
-- [x] MBR → раздел NetBSD (тип 169) → disklabel: `a` = корень на весь раздел (zboot читает hd0a
-      с начала раздела), swap — файл `/swap` 128 МБ (создаётся при первой загрузке)
-- [x] ядро в `wd0a:/netbsd`; образ 1800 МиБ, при первой загрузке `resize_disklabel` + `resize_root`,
-      затем `zaurus_firstboot` включает WAPBL (проверено в QEMU на «карте» 1950 МиБ)
-- [x] инструкция загрузки: `docs/HARDWARE_BOOT.md` и `README.txt` на FAT; проверка разметки в preflight
-- [x] владелец файлов вне mtree-спецификации — root:wheel (`scripts/lib/extra_mtree.py`); в спецификацию
-      добавлены сеты xetc/xfont, маркеры распаковки вынесены из rootfs
-- [x] **первая загрузка на SL-C860 (25.10.2026)**: рабочий стол на экране W100, клавиатура, стилус,
-      CF, звук WM8731, `poweroff` выключает устройство. По дороге найдено и исправлено:
-      `insmod -f zbsdmod.o` (модуль для ядра 2.4.20, у C860 — 2.4.18); корень обязан начинаться
-      с раздела NetBSD (zboot не смотрит смещение в disklabel), swap — файл `/swap`; `zbsdmod`
-      затирал сам себя при копировании ядра (`patches/kernel-zbsdmod-safe-kernel-copy.patch`);
-      `kloader` на C860 зависал — убран, `reboot` выключает устройство
-- [x] запуск из прошивки Sharp без терминала: пакеты `netbsd-boot` (значок) и `netbsd-autoboot`
-      (NetBSD при включении, если вставлена карта; файл `NOAUTO` или включение без карты — Sharp),
-      ставятся из `Documents/Install_Files` через ソフトウェアの追加/削除; автозагрузка проверена
-
-### FAT-раздел для логов и обмена файлами
-macOS не читает FFS, поэтому логи и файлы для устройства идут через FAT.
-- [x] разметка MBR: раздел 0 — FAT16 (тип 6, как в официальном live-образе NetBSD/zaurus) 64 МБ,
-      метка `ZAURUS`; раздел 1 — NetBSD (169) до конца карты; FAT в disklabel — `wd0e`
-- [x] на FAT: `zboot`, `zbsdmod.o`, запасное ядро `netbsd`, `logs/`, `inbox/`, `README.txt`
-- [x] `/exchange` (fstab `noauto`) монтирует `/etc/rc.d/exchange` после `fsck_msdos -p`
-- [x] при каждой загрузке `logs/<NNNN>-<дата>/`: `dmesg.txt`, `selftest.txt`, через 45 с `rc.txt`
-      и `Xorg.0.log`; при выключении — `Xorg.0.log`, `messages.txt`, `pdagui.log`; последние 20 загрузок;
-      `syslogd` включён (ротация — позже)
-- [x] `inbox/`: `*.nes` → `/games/roms`, `fallout1/`, `fallout2/` → `/games/`, отчёт в `inbox.txt`
-- [x] `inbox/update/` — обновление системы без перезаписи карты (дерево корня; копии заменённого в
-      `/var/backup/update-<дата>/`, последние 5; новые программы — 755), откат — пустой файл
-      `inbox/rollback`, отчёт — `update.txt`; короткие имена FAT, которые NetBSD показывает
-      заглавными (`ETC/MOTD`), сопоставляются с файлами корня
-- [x] проверено в QEMU и на Mac (`hdiutil attach` образа: диск ZAURUS, FAT16)
-- [ ] `inbox/` на SD-карте для больших файлов (решение пользователя — позже)
-
-## Этап 3. SDL и порты — готово (проверено в QEMU)
-- [x] кросс-сборка SDL 1.2.15 (wscons без X и X11, звук `audio(4)`) и SDL2 2.30.9 (X11, звук NetBSD):
-      `scripts/04_build_libs.sh` (`make libs`) → `/usr/pkg/lib` в образе и `build/sysroot/usr/pkg`
-- [x] самопроверки `sdl2-selftest`, `sdl12-selftest` (полосы 640×480 + тон 0,5 с), тесты `test_08`/`test_09`
-- [x] окружение: в X-сессии `SDL_VIDEODRIVER=x11` (SDL 1.2 иначе сначала пробует wscons и ломает X,
-      SDL2 сам x11 не выбирает); вне X — `SDL_WSCONSDEV=/dev/ttyE0`, поворот `CW` только для PXA LCD
-      (на C860 W100 поворачивает сам)
-- [x] ctwm `RandomPlacement "on"`: окна не ждут ручного размещения
-- [x] QEMU: звуковой бэкенд `wav` (без бэкенда и с `none` запись в `/dev/audio` в госте блокируется);
-      тест проверяет, что звук дошёл до эмулятора
-- [x] прямой вывод в фреймбуфер для всех SDL-игр под X (`patches/sdl/SDL_zaurusfb.c`, 26.10.2026):
-      X11-драйверы SDL 1.2 и SDL2 вместо `XPutImage` сравнивают строки окна с показанным и пишут
-      в W100 только изменённые 32-битные слова; работает, пока окно не перекрыто (`VisibilityNotify`),
-      целиком на экране и экран не повёрнут (C860); после Expose/перемещения окно пишется целиком;
-      X на C860 без курсора (`-nocursor`), иначе спрайт возвращает старые пиксели.
-      `SDL_ZAURUS_DIRECTFB=0` — выключить, `=force` — для тестов в QEMU (`test_08`)
-- [ ] при необходимости — свой вывод SDL2 напрямую в wscons (экономия памяти X)
-- [ ] звук: аппаратная частота 48 кГц → ресемплинг; выставлять под игру (этап 5)
-
-## Энергосбережение (`docs/POWER.md`)
-- [x] уровень 1: `pda_idle` (подсветка, автовыключение), `atactl` для CF
-- [ ] выключение: на C860 `shutdown -p` выключает устройство через загрузчик Sharp (03.11.2026, не проверено; сон PXA255 от 02.11 не просыпался); `reboot` тоже выключает
-      (без `kloader` — сброс через watchdog)
-- [x] батарея/зарядка C860 в `zapm` (MAX1111, GPIO), индикатор, выключение при критическом заряде —
-      27.10.2026, ждёт проверки на C860 (`docs/POWER.md`)
-- [x] кнопка питания → `powerd`; яркость с клавиатуры (проверено на C860 27.10.2026)
-- [ ] частота PXA255 200/300/400 МГц; полноценный сон — по желанию
-
-## Этап 4. NES
-- [x] настоящий эмулятор вместо заглушки `infones.c`: ядро PeakRacing/nes 1.0.0 (C11, Apache-2.0,
-      мапперы iNES 0–255, звук APU с целочисленной арифметикой) + свой порт на SDL 1.2
-      (`apps/nes/zaurus_port.c`, `scripts/build_nes.sh`): RGB565 2× по центру 640×480, звук 22050 Гц,
-      сохранения батарейки `<игра>.sav`, быстрые сохранения F5/F8. В QEMU — 62 fps со звуком
-      (тест `test_08b_nes_runs_with_sound`). Скорость на PXA255 проверить на устройстве.
-- [x] графический каталог игр `pda_games` (карточка 1 в pda_home): Doom и все `*.nes` из
-      `/games/roms`, стрелки/Enter и касание, метка SAVE; вывод игр — `/var/log/games.log`
-- [x] сохранения в `/games/saves`: NES `<игра>.sav`/`.nessave` (`NES_SAVE_DIR`), Doom — настройки
-      и `.savegame/` в `/games/saves/doom`
-- [x] скорость на C860 (замеры `nesbench*`, `fbbench`): шина к W100 ~14 МБ/с, через X кадр 2× стоил
-      ~70 мс → вывод прямо в видеопамять под окном X и только изменённых строк; пропуск кадров
-      до 8 подряд; звуковой буфер 1024; при нехватке звука — повтор последнего уровня. В игре
-      ~56–62 кадра/с эмуляции, часть кадров не рисуется
-- [x] ядро InfoNES (Apache-2.0, `scripts/build_infones.sh`, `apps/nes/infones_zaurus.cpp`): на C860
-      игра идёт полным темпом, звук без хрипов; `-O3` + режим 2i — ~46 из 60 кадров на экране
-      (эмуляция 9,3 мс, вывод 7–11 мс на нарисованный кадр); турбо A/B (S, A), режим во всю ширину
-
-### NES: разбор и план (25.10.2026)
-Найденные проблемы: темп 62,5 вместо 60,1 кадра/с (`1000/60` = 16 мс) — звука производится на 4%
-больше, кольцо (0,37 с) заполняется, лишнее выбрасывается, звук отстаёт на ~0,37 с; европейские (PAL)
-ROM идут в NTSC-темпе (InfoNES знает только 262 строки/60 Гц) — на 20% быстрее, чем на Денди;
-полная перерисовка раз в секунду — рывок; сравнение строк читает 2×120 КБ на кадр при памяти 35 МБ/с
-и пишет всю строку, даже если поменялся один спрайт; образ ещё собирает старое ядро; нет быстрых
-сохранений и запасного эмулятора; прямой вывод не покрыт тестами (в QEMU экран повёрнут);
-ручные замеры невоспроизводимы.
-- [x] A1. точный темп (мкс; 60,0988 / 50,007 Гц) и синхронизация по звуку: звук прямо в `/dev/audio`
-      (в SDL 1.2 он копился до 5×1024 сэмплов незаметно), подстройка темпа ±3% по `AUDIO_WSEEK`
-      к ~3 кадрам в очереди; QEMU: 46–56 мс, без пропусков
-- [x] A2. PAL: (Europe)/(E)/NES 2.0 → 50 Гц, 313 строк по 106 тактов, 441 сэмпл на кадр
-      (`patches/infones/pal-timing.patch`); режим «Денди» для NTSC-игр (50 Гц, длинный кадр) — позже
-- [x] A3. без ежесекундной полной перерисовки (только по expose)
-- [x] A4. сравнение 32-битными словами и запись только изменённого участка строки
-- [x] B5. InfoNES — основной в образе, PeakRacing/nes — запасной (`nes-accurate`) для неподдержанных
-      мапперов, каталог переключается сам; режим по умолчанию — по итогам вариантов 9–11
-- [x] B6. `/etc/nes.conf` (режим, ширина, клавиши), позже — настройки в каталоге
-- [x] B7. тест прямого вывода в QEMU (режим force + контрольная сумма видеопамяти)
-- [x] C8. запись и воспроизведение ввода (`NES_RECORD`/`NES_REPLAY`, `tools/bench.sh` на FAT): все варианты
-      на одной и той же записи, без ручной игры; контрольная сумма последнего кадра — для проверки
-- [x] C9. профиль по выборкам (`NES_PROFILE`, SIGPROF; символы — `build/obj/infones/nes.unstripped`) вместо таймеров
-- [ ] D10. оптимизация горячих мест ядра по профилю
-- [ ] D11. вывод кадра в W100 через DMA в драйвере (процессор считает следующий кадр параллельно)
-- [ ] D12. исправить `pxa2x0_dmac_abort_xfer` → аппаратные 22050 Гц (без пересчёта звука в ядре)
-- [x] D13. быстрые сохранения для InfoNES (снимок глобальных переменных ядра между метками `infones_mark.cpp`, указатели на ROM/VROM переносятся)
-- [x] Doom: родные 320×200 в 256 цветах (`CMAP256`), удвоение при записи прямо в видеопамять, только изменённые участки строк, режим 2i (`DOOM_SCALE`); замер — `-timedemo demo1`
-- [x] Doom: звуковые эффекты (`apps/doom/i_sound_zaurus.c` вместо `i_sound.c` с SDL_mixer): DMX-лампы
-      11025 Гц, 8 каналов со стерео, очередь в `/dev/audio` по `AUDIO_WSEEK` — вдвое больше времени
-      кадра (60–250 мс); `DOOM_NOSOUND=1` / `-nosound` — без звука
-- [ ] Doom: музыка (OPL-синтез MUS — по запасу CPU после замеров)
-- [x] Doom: `DOOM_SCALE=full` — весь экран 640×480 (строка Doom — 2 или 3 строки экрана, 12 на 5)
-- [ ] (предложено) скрипт загрузки свободных homebrew-игр с проверкой лицензий:
-      Super Tilt Bro. (WTFPL), Nova the Squirrel (GPLv3 + CC BY-NC), Annalog (GPLv3),
-      Concentration Room / Thwaite / Zap Ruder (GPL), LAN Master / Lawn Mower (CC0, проверить),
-      Zooming Secretary (CC BY). Коммерческие ROM в образ не входят — пользователь копирует свои.
-
-## Этап 5. PC-игры
-| Игра | Порт | Данные | Статус |
-|---|---|---|---|
-| Doom | doomgeneric (есть) | doom1.wad / Freedoom | эффекты есть, музыки нет |
-| **Fallout 1** | fallout1-ce (SDL2) | `master.dat`, `critter.dat` из своей копии (GOG/Steam/CD) | в QEMU: ролики, меню, новая игра (Убежище 13); на C860 не проверен |
-| **Fallout 2** | fallout2-ce (SDL2) | из своей копии | эксперимент |
-| Wolfenstein 3D | Wolf4SDL (SDL 1.2) | shareware | кандидат |
-| Tyrian | OpenTyrian | бесплатные | кандидат |
-| Квесты | ScummVM 1.x | BASS, FOTAQ, Lure, Drascula | кандидат |
-| Prince of Persia | SDLPoP | из своей копии | кандидат |
-
-### Fallout: план работ
-Сделано 27.10.2026: движок fallout1-ce (0609bcf) собирается `scripts/build_fallout1.sh` без CMake
-(список исходников — из его CMakeLists.txt; `adecode`, `fpattern` — по закреплённым коммитам) в
-`/usr/pkg/bin/fallout1-ce` (1,2 МБ); данные пользователя — `gamedata/fallout1/` (не в git; из ISO
-русской версии: `MASTER.DAT` 362 МБ, `CRITTER.DAT` 158 МБ, музыка `DATA/SOUND/MUSIC`, всего 587 МБ),
-в образ — в `/games/fallout1` строчными буквами с `fallout.cfg` (музыка из `data/sound/music`) и
-`f1_res.ini` (640×480 без окна); пункт «Fallout» в каталоге — если есть `master.dat`.
-На карту через FAT (64 МБ) данные не довезти — нужна перезапись карты или другой путь.
-В QEMU (27.10.2026) запускается: экран загрузки русской версии («ПРИГОТОВЬТЕСЬ») без искажений,
-вступительные ролики идут. Память: fallout1-ce RSS ~13 МБ (VSZ 38 МБ), вместе с X в swap уходит
-~6 МБ.
-Вечер 27.10.2026: квадратные артефакты роликов — ошибка движка (`getOffset()` в декодере MVE
-возвращал `uint8_t`, `patches/fallout1/movie-block-offset.patch`); вывод — прямо в 16-битную
-поверхность окна, только изменённые прямоугольники, без 32-битной текстуры и рендерера SDL
-(в выборках QEMU было программное `__aeabi_fadd`); окно само берёт фокус клавиатуры. «Клавиши не
-доходят» было свойством стенда: без `-rotate 90` QEMU spitz показывает петлю закрытой, и `zkbd`
-отбрасывает клавиши (GUI-тест запускается с `-rotate 90`). В QEMU пробел пропускает ролики, главное
-меню (~75 с от запуска), «Новая» → выбор героя → «Взять» → первая карта (пещера у Убежища 13);
-RSS 16 МБ, swap ~6,4 МБ. GUI-тест проверяет путь каталог → ролики → меню → выход, если данные в
-образе. Проверка в QEMU: `gamedata/fallout1`, затем движок с FAT копии образа
-(`scripts/dev_put_fat.sh`).
-28.10.2026, первый запуск на C860 (карта перезаписана образом с данными): «очень тормозит»,
-герой не ходит, Esc не работает, звук плохой. Причины и правки:
-- Стилус: движок брал мышь в относительном режиме SDL (тачпад) — курсор не вставал в точку касания.
-  Теперь курсор идёт за стилусом, короткое касание не теряется, клавиша Menu = правая кнопка
-  (смена курсора «идти/действие»), `patches/fallout1/netbsd-stylus-mouse.patch`. В QEMU касания не
-  доходили до X (эмулятор не снимал давление при отпускании — `patches/qemu/ads7846-...`).
-- Скорость: профиль (`apps/tools/sdlprof.c`, отчёт `scripts/lib/sdlprof_report.py`) показал 82 %
-  CPU игры в блокировках stdio: данные читались по байту (`fseek`/`fgetc`/`ftell` на каждый байт,
-  каждая с мьютексом). После `db-byte-reads-without-stdio-locks.patch` CPU игры на тот же путь
-  (старт, меню, первая карта) — 14 с вместо 84 с, меню в QEMU на ~56-й секунде. Ролики ждали кадр в
-  цикле на часах — теперь спят (`movie-sync-sleep.patch`).
-- Звук: буфер SDL 4096 отсчётов (~190 мс) вместо 1024, звуковой поток с приоритетом реального
-  времени (`/usr/libexec/fallout1`).
-- Память: `art_cache_size=4` (было 8 МБ), на время игры ядро сначала отдаёт файловый кэш
-  (`vm.anonmin=50 vm.execmin=15 vm.filemax=20`).
-- Замеры на устройстве: `/usr/libexec/fallout1` пишет `logs/<загрузка>/fallout.txt` (клавиши,
-  касания, vmstat раз в 5 с) и `fallout-prof.txt*` (кадры на экран, профиль CPU). Esc на C860 —
-  клавиша Cancel клавиатуры (боковая Cancel даёт «влево»). На C860 карта читается ~1,7 МБ/с (PIO).
-- Вечер 28.10: с этим обновлением C860 завис после «ПРИГОТОВЬТЕСЬ» (чёрный экран, звук по кругу,
-  помогло только вынуть батарею). Причина — приоритет реального времени звукового потока SDL: он
-  выше всех потоков ядра и программ, и, не успевая, не отдавал CPU (ни игре, ни `powerd`), а
-  кольцевой буфер музыки звучал по кругу. Убран; звук теперь смешивается в целых числах
-  (`netbsd-audio.patch`, движок отдавал SDL каждый сэмпл отдельно с преобразованием в плавающей
-  точке) — в QEMU в главном меню основной поток 9 % CPU вместо 69 %. Настройки `vm.*` убраны
-  (могли застопорить нехватку памяти), журналы на FAT синхронизируются раз в 5 с, в
-  `fallout.txt` — время CPU каждого потока (SIGPROF профилировщика попадает в основной поток).
-- 28.10, третий запуск: игра работает, звук нормальный, хочется плавнее. Профиль с устройства:
-  75 % CPU — перерисовка всего экрана (`Blit1to2` 43 %, вывод в W100 33 %), ~20 полных кадров в
-  секунду в неподвижной сцене: цветовые циклы палитры (вода, огонь, мониторы, до 30 раз в секунду),
-  в 16 битах каждая смена палитры — весь экран заново. Теперь перерисовываются только полосы с
-  изменившимися цветами, циклы — не чаще 10 раз в секунду (в QEMU на карте 0,3 млн пикселей
-  вывода за 10 с вместо ~60 млн на C860). Сама игра на C860 — ~10 % CPU, звуковой поток ~5 %.
-- 02.11.2026, профиль двух сеансов на C860 (`run-20261102b`) по отрезкам: в игре на карте 40 % CPU
-  игры — поиск цветов циклов по всему экрану (`showPaletteChange`); на переходах между картами —
-  полные перерисовки (`write_rect` 50 %, `Blit1to2` 15 %): затемнение рассчитано на 42 шага по 1/60 с
-  (`palette_init` мерил его палитрой без изменений), а на C860 каждый шаг — весь экран (~0,1 с), т.е.
-  ~4 с на затемнение. `netbsd-video-tiles-and-fades.patch`: экран 8 → 16 бит своей таблицей (4 пикселя
-  читаются, 2 пишутся за раз), по пути отмечаются плитки 32×8 с цветами 229–255, цикл перерисовывает
-  только их; шаг затемнения показывает цвета на достигнутое время (те же 0,7 с, меньше шагов);
-  `block_for_tocks` спит, а не спрашивает время в цикле (40 000 вызовов в секунду в начале боя).
-  Проверка в QEMU — `FALLOUT_VIDEO_CHECK=1` (окно сверяется с преобразованием SDL на каждом кадре,
-  отметки плиток — с экраном): меню, ролик, выбор героя, карта, прокрутка, бой — 9000 кадров без
-  расхождений. На C860 не проверено.
-- Дальше по профилю с устройства; кандидат — `new_obj_id()` (12 % CPU в QEMU: на каждый новый
-  объект перебор всех 120 000 клеток карты).
-1. ~~Проверить лицензию~~ — Sustainable Use License: личное некоммерческое использование, копии —
-   бесплатно и с текстом лицензии (`/usr/pkg/share/doc/fallout1-ce`), изменённые — с пометкой.
-2. ~~Собрать SDL2 и fallout1-ce через sysroot~~ (C++17, gcc 10 NetBSD; `fpattern` узнаёт Unix по
-   `__unix`, которого gcc NetBSD не определяет: `-D__unix=1`).
-3. Замерить в QEMU пиковую память (QEMU повторяет 64 МБ RAM; скорость CPU — нет).
-   Бюджет: ядро + X + игра в 64 МБ; для Fallout 2 нужен swap (этап 2).
-4. ~~Управление~~: стилус = мышь (ztp, касание — точка курсора), правая кнопка — клавиша Menu.
-5. Звук: при нехватке CPU отключить музыку или снизить частоту.
-6. Лаунчер: пункт меню появляется, только если в `/games/fallout*/` лежат данные игры.
-   Перенос данных из `inbox/`: короткие имена 8.3 (`master.dat`) NetBSD видит на FAT заглавными
-   (`MASTER.DAT`, флаги нижнего регистра macOS/Windows не учитываются) — привести к нижнему
-   регистру, как `root_path` в `inbox/update`, или проверить, как файлы ищет движок.
-7. Проверка на реальном C860: FPS на 400 МГц, программный поворот экрана в X.
-
-Риски: память (64 МБ на систему, X и игру); вывод SDL2 через X на C860 медленный (кадр 640×480 —
-~70 мс через теневой буфер X, шина к W100 ~14 МБ/с) — прямой вывод есть (`patches/sdl`), но окно
-игры должно быть целиком на экране: полноэкранное, без заголовка ctwm; поворот экрана делает сам
-W100, программного поворота нет.
-
-## Этап 6. Интерфейс
-- [x] pda_home: тексты под C860 (PXA255, WM8731); клавиатура и стилус проверены на устройстве
-- [x] Fn и символы Zaurus в X (`/etc/X11/xmodmap.c860`)
-- [ ] возможно: X+ctwm только для терминала и SDL2-игр, остальное — прямо на фреймбуфере
-
-### Каталог игр (замена меню в xterm)
-- [ ] каждая игра описывается файлом `/games/<система>/<игра>.game` (ini: название, система,
-      команда запуска, иконка, лицензия, условие наличия данных) — лаунчер ничего не знает о играх заранее
-- [ ] экран каталога в pda_home: вкладки по системам (NES / PC / Все / Недавние / Избранное),
-      прокручиваемый список с иконками
-- [ ] навигация: стрелки и OK/Cancel клавиатуры C860, тап стилусом, переход по первой букве,
-      поиск набором текста
-- [ ] NES-ROM из `/games/roms` попадают в каталог сами, без файлов-описаний
-- [ ] игры без данных (Fallout, Prince of Persia) скрыты или показаны серыми с подсказкой, куда
-      скопировать файлы
-- [x] «Недавние» и «Избранное» хранятся в `/games/.state` (26.10.2026): избранные (F или касание правого
-      края строки) — первыми со значком FAV, затем 5 последних (LAST), затем остальные
-
-### Громкость
-- [x] Fn+1/Fn+2 — громкость в ядре (`zkbd` → PMF → `zaudio`), работает везде, в том числе в играх;
-      карточка «Status» на рабочем столе: полоски громкости и яркости с кнопками −/+ для стилуса,
-      батарея и сеть; громкость и батарея — в шапке (26.10.2026)
-- [x] громкость запоминается между загрузками (`/etc/rc.d/mixerctl`, `/var/db/mixer0.conf`), начальная — 200
-- [ ] звук: частота звуковой карты под игру (22050 Гц для NES — без пересчёта в ядре); `audiocfg set`
-      сейчас роняет ядро (`pxa2x0_dmac_abort_xfer`, проверено в QEMU) — сначала исправить драйвер
-
-### Поворот экрана (планшетный режим)
-- [x] ядро: датчики петли C860 (SCOOP PA12/PA13) опрашиваются, сырые значения — `sysctl hw.zkbd.hinge`
-- [x] значения по Linux (`corgi_kbd.c`): 0 — открыт, 2 (SWB) — сложен экраном вверх, 3 — закрыт;
-      старый замер (0 → 2 → 0 → 3 → 0) с ними сходится, но положения держались 1–2 с
-- [ ] подтвердить на C860 новым `hingetest` (шаги по 10 с с подписями, итог по каждому положению)
-- [x] выбран поворот в самом рабочем столе (28.10.2026), а не перезапуск X в 480×640: X и W100
-      остаются 640×480, переключение за ~1 с, ничего не закрывается, игры не затронуты
-- [x] ядро (`patches/kernel-zaurus-c860-tablet-hinge.patch`): `sysctl hw.zkbd.position` (0/2/3 после
-      двух одинаковых чтений), в планшете клавиатура под экраном не читается (кроме питания, OK, Cancel
-      и колёсика сбоку), закрытая крышка гасит экран и отключает касания
-- [x] `pda_home`: в планшете карточки 2×3 на портретном холсте 480×640, повёрнутом в окно; касания
-      пересчитываются, колёсико — выбор, OK — открыть, кнопка TURN 180 (`/root/.pda_portrait`);
-      в QEMU — через `/var/run/pda_position` (там нет датчиков петли)
-- [ ] проверить на C860 (какой край верх, касания, боковые кнопки)
-- [ ] портрет для каталога игр (`pda_games`) тем же способом
-
-### Файловый менеджер
-- [x] **nnn** 4.9 (`scripts/build_nnn.sh`): собрался с curses из NetBSD, 82 КБ; без мыши (в curses
-      NetBSD её нет) — только клавиатура; закладки `b`: g /games, r ROM, s сохранения, e FAT, h /root
-- [ ] **mc** — запасной вариант: удобнее для новичка, но тянет glib2 и slang/ncurses (~5–8 МБ на CF,
-      заметно больше памяти)
-- [x] карточка «Files» на рабочем столе (nnn в xterm, начинает в `/games`)
-- [ ] SD-карта (`/dev/ld0`, `pxamci`) — монтирование для копирования ROM и данных игр
-
-## Этап 6б. Быстрая загрузка (сейчас ~80 с от включения до рабочего стола, цель 30–40 с)
-Замер на C860 (25.10.2026): ядро NetBSD готово к 6-й секунде, `/etc/rc` идёт ~34 с
-(≈90 сценариев `rc.d`, по 0,2–0,4 с на запуск `sh` + `rc.subr`), X стартует на 40-й.
-Сделано 26.10.2026 (проверено в QEMU, замер на C860 — при следующей проверке):
-- [x] замер: `/usr/libexec/boottime` (`apps/boottime`) после каждого сценария `rc.d` (`rc_boottime=YES`,
-      время от старта ядра в `logs/…/rc.txt`), запуск X / готовность X / рабочий стол — в
-      `logs/…/boottime.txt`, время прошивки Sharp до zboot — в `logs/netbsd-boot.log`
-- [x] из 137 сценариев `rc.d` оставлено 29, с 26.10 — 30 (+ `powerd`) (`scripts/lib/trim_rcd.py`; остальные — в `/etc/rc.d.off`,
-      вернуть — перенести обратно); имена, нужные оставшимся, — в `PDA_REMOVED`, порядок, который давали
-      убранные (syslogd → mountall), — в `PDA_ORDER`; сборка падает, если порядок оставшихся изменился
-- [x] X: без GLX (12 МБ Mesa при каждом старте) и 7 ненужных расширений (DGA, VidMode, DRI, DRI2, DRI3,
-      Present в этом Xorg не отключаются), только существующий каталог
-      шрифтов (`UseDefaultFontPath false`); `xkbcomp` с кешем по контрольной сумме описания раскладки
-      (`/var/db/xkb/cache`; на C860 два запуска ~4–5 с)
-- [x] Sharp: `netbsd-autoboot` 1.1 — `/etc/rc.d/rc5.d/S07netbsd` сразу за `S06pcmcia` (ждёт карту до 10 с,
-      пустой слот — сразу Sharp), без сети, portmap, atd, USB и подготовки Qtopia; старая строка в
-      `qpe.sh` убирается
-- [x] по замерам на C860 (27.10.2026): между концом `rc` и входом 8,4 с — `login` (PAM, Kerberos,
-      libcrypto). На C860 getty запускает вместо него `/usr/libexec/pdalogin` (gettytab `lo`), который
-      сразу запускает рабочий стол; в QEMU (последовательная консоль) — обычный `login`. Из PAM убраны
-      `pam_skey` и `pam_afslog`
-- [x] `rc.d`: 9 сценариев, которые на КПК ничего не делают (`fsck_root`, `fsck`, `swap1`, `mountcritlocal`,
-      `bootconf.sh`, `ttys`, `network`, `mountcritremote`, `syslogd`), заменены заглушками с теми же
-      PROVIDE/REQUIRE/BEFORE и `KEYWORD: nostart` (`trim_rcd.py`, `STUB`): порядок прежний, `rc` их не
-      запускает. Имя узла — `/etc/sysctl.conf`, lo0 и `syslogd` (через 25 с) — `/etc/rc.local`.
-      `zaurus_firstboot` после первой загрузки так же глушит себя и `resize_*`, убирает kernfs/procfs
-- [x] `exchange`: FAT монтируется без проверки (проверка `fsck_msdos -n` — после загрузки; при
-      ошибках исправление перед следующим монтированием), inbox и чистка логов — после загрузки
-- [ ] X: 3,3 с до первой строки лога — загрузка Xorg и его библиотек (libGL, libcrypto) с CF; замер
-      `Xorg -version` и скорости чтения карты — в `selftest.txt`
-- [ ] ядро C860: убрать неиспользуемые драйверы
-
-## Этап 7. Проверка
-- [ ] QEMU: загрузка до рабочего стола, запуск каждой игры через `sendkey`, смена кадров,
-      запись звука (`-audiodev wav`), бюджет места на CF
-- [ ] чек-лист для реального C860: zboot, w100lcd и поворот, клавиатура, тачскрин,
-      звук WM8731, сон/пробуждение
+## Stage 7. Verification
+- [x] Automated 3-tier QEMU suite (`tests/deep_test_runner.py --all`, `scripts/05_test_boot.sh`)
+- [ ] Real C860 checklist: `zboot`, `w100lcd` & tablet rotation, keyboard, touchscreen, WM8731,
+      power-off, charging

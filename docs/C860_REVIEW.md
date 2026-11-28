@@ -1,79 +1,86 @@
-# Разбор драйверов SL-C860 (без железа)
+# SL-C860 Driver Review (Without Hardware)
 
-Что QEMU не проверяет (он эмулирует C3000: PXA270, PXA LCD, другая клавиатура и кодек), разобрано
-по исходникам NetBSD 10.2 (`src/sys/arch/zaurus/dev`). Дата: 25.10.2026.
+What QEMU does not test (it emulates the C3000: PXA270, PXA LCD, different keyboard
+and audio codec), reviewed from the NetBSD 10.2 sources (`src/sys/arch/zaurus/dev`).
+Date: 2026-10-25.
 
-## Итог
+## Summary
 
-| Узел | Драйвер | Вывод | Что сделано |
+| Component | Driver | Finding | What was done |
 |---|---|---|---|
-| Экран | `w100lcd` (ATI W100) | **был бы повёрнут неправильно**: W100 поворачивает панель сам, а наш X поворачивал ещё раз | `xorg.conf.c860` без `Rotate`, выбирается автоматически |
-| Запуск X | наш `pdagui` | **конфликт ввода**: на C860 консоль на экране, getty и X делили бы `ttyE0` | рабочий стол стартует из автовхода на консоли; проверено в QEMU с ядром «консоль на экране» |
-| Тачскрин | `ztp` | совместим; калибровка общая на все модели — может быть неточной | — (проверить на железе, `tpctl`) |
-| Клавиатура | `zkbd` | своя матрица, раскладка и XT-таблица для C860 — совместима | — |
-| Звук | `zaudio` + WM8731 | драйвер есть, 8–48 кГц | аппаратная частота 48 кГц → ресемплинг (этап 5) |
-| CF-диск | `pxapcic` + `wdc` | совместим; на C860 карта в `pcmcia0` | патч повторного чтения MBR (этап 2) |
-| Питание | `zapm` | батарея есть, **сна нет** | журнал WAPBL на корне |
+| Display | `w100lcd` (ATI W100) | **Would have been rotated wrong**: W100 rotates the panel in hardware, and our X config rotated it again | `xorg.conf.c860` without `Rotate`, selected automatically |
+| Starting X | `pdagui` | **Input conflict**: on the C860 the console is on the screen, so getty and X would share `ttyE0` | Desktop starts from console autologin; verified in QEMU with a glass-console kernel |
+| Touchscreen | `ztp` | Compatible; shared calibration across models may be slightly off | — (test on hardware, `tpctl`) |
+| Keyboard | `zkbd` | Dedicated C860 matrix, keymap and XT table — compatible | — |
+| Audio | `zaudio` + WM8731 | Driver present, 8–48 kHz | Default 48 kHz hardware rate → resampling (stage 5) |
+| CF disk | `pxapcic` + `wdc` | Compatible; on the C860 the card is on `pcmcia0` | MBR re-read patch (stage 2) |
+| Power | `zapm` | Battery monitoring present, **no suspend** | WAPBL journal on root |
 
-## Подробности
+## Details
 
-### Экран: ATI W100 (`w100lcd`, `w100.c`)
-- Панель 480×640 описана с `W100_PANEL_ROTATE_CW`: контроллер **аппаратно** поворачивает картинку,
-  драйвер отдаёт `display_width = 640`, `display_height = 480`, pitch 0x500 (1280 байт = 640 × 16 бит).
-  Консоль рисуется без `RI_ROTATE_*`.
-- В QEMU (PXA LCD, `zlcd`) буфер портретный 480×640, поворачивает только консоль (`RI_ROTATE_CW`),
-  поэтому в `xorg.conf` у экрана стоит `Option "Rotate" "CW"`. На C860 это дало бы картинку боком
-  и лишний программный поворот на каждом кадре.
-- **Исправлено:** образ содержит `/etc/X11/xorg.conf.c860` (без `Rotate` у экрана);
-  `/usr/libexec/pdagui` выбирает его, если в dmesg есть `w100lcd0`.
-- Для X (wsfb) драйвер даёт всё нужное: `WSDISPLAYIO_GINFO` (640×480, 16 бит), `LINEBYTES`,
-  `mmap` видеопамяти (`W100_EXTMEM_ADDRESS`). `GET_FBINFO` нет — как и у PXA LCD в QEMU, этот путь
-  X уже проходит в тестах.
-- Не проверено: `WSDISPLAYIO_GTYPE` возвращает `WSDISPLAY_TYPE_UNKNOWN`; палитры нет (для 16 бит не нужна);
-  скорость записи в видеопамять W100 неизвестна.
+### Display: ATI W100 (`w100lcd`, `w100.c`)
+- The 480×640 panel is configured with `W100_PANEL_ROTATE_CW`: the controller rotates
+  the picture **in hardware**, and the driver reports `display_width = 640`,
+  `display_height = 480`, pitch `0x500` (1280 bytes = 640 × 16-bit). The console draws
+  without `RI_ROTATE_*`.
+- In QEMU (PXA LCD, `zlcd`), the framebuffer is portrait 480×640 and only the console
+  rotates (`RI_ROTATE_CW`), so `xorg.conf` has `Option "Rotate" "CW"`. On the C860
+  that would produce a sideways image and extra software rotation on every frame.
+- **Fixed:** the image includes `/etc/X11/xorg.conf.c860` (without `Rotate`);
+  `/usr/libexec/pdagui` picks it when `w100lcd0` is present in `dmesg`.
+- For X (`wsfb`), the driver provides everything needed: `WSDISPLAYIO_GINFO` (640×480,
+  16 bpp), `LINEBYTES`, and `mmap` of video memory (`W100_EXTMEM_ADDRESS`).
+  `GET_FBINFO` is absent — same as PXA LCD in QEMU, and X already passes tests via this path.
+- Unverified: `WSDISPLAYIO_GTYPE` returns `WSDISPLAY_TYPE_UNKNOWN`; no palette ioctls
+  (not needed for 16-bit); W100 video memory write speed unknown.
 
-### Запуск рабочего стола при консоли на экране
-- В QEMU консоль на последовательном порту, рабочий стол запускает `/etc/rc.d/pdagui`.
-- На C860 консоль — экран (`kern.consdev = ttyE0`), на ней getty с автовходом root. Если бы X
-  запускала служба, X и оболочка делили бы `ttyE0` и клавиатурный ввод.
-- **Исправлено:** при консоли на экране `pdagui` из rc ничего не делает, а автовход на консоли
-  выполняет `/usr/libexec/pdagui` из `/root/.profile` (X замещает оболочку, как было в исходном проекте).
-- **Проверено** в QEMU временным ядром с консолью на экране: рабочий стол появился, нажатия
-  уходят в X (GUI-тест прошёл).
+### Starting the Desktop with a Glass Console
+- In QEMU the console is on the serial port, and `/etc/rc.d/pdagui` starts the desktop.
+- On the C860 the console is the screen (`kern.consdev = ttyE0`), where getty runs
+  root autologin. If an rc service started X as well, X and the shell would fight over
+  `ttyE0` and keyboard input.
+- **Fixed:** when the console is on the screen, rc `pdagui` does nothing, and console
+  autologin runs `/usr/libexec/pdagui` from `/root/.profile` (X replaces the shell).
+- **Verified** in QEMU with a temporary glass-console kernel: desktop appeared and
+  keystrokes went to X (GUI test passed).
 
-### Тачскрин (`ztp`)
-- Для C860 свои выводы прерывания и синхронизации (`GPIO_TP_INT_C860`, `CCNT_HS_400_VGA_C860`).
-- Координаты после калибровки — «портретные» 0–479 × 0–639 на всех моделях; X поворачивает их
-  (`Rotate CW` у устройства ввода). Итоговая ориентация на C860 и в QEMU одинаковая — настройки общие.
-- Калибровка по умолчанию одна на все модели; на C860 может промахиваться → `tpctl`/подстройка.
-- Полезно: **Fn + касание = правая кнопка**, **Alt + касание = средняя** (для Fallout и меню).
+### Touchscreen (`ztp`)
+- The C860 has its own interrupt and sync pins (`GPIO_TP_INT_C860`, `CCNT_HS_400_VGA_C860`).
+- Calibrated coordinates are portrait 0–479 × 0–639 on all models; X rotates them
+  (`Rotate CW` on the input device). Final orientation on the C860 matches QEMU —
+  the same settings work for both.
+- Default calibration is shared across all models and may miss slightly on the C860 →
+  use `tpctl`/calibration if needed.
+- Useful: **Fn + tap = right button**, **Alt + tap = middle button** (for Fallout and menus).
 
-### Клавиатура (`zkbd`)
-- Для C860 отдельные выводы опроса матрицы, «залипающие» клавиши, раскладка `zkbd_keydesc_us_c860`
-  и таблица `xt_keymap_c860` для «сырого» режима, который использует X. Совместимо.
-- Проверить на железе: Fn-комбинации, кнопки OK/Cancel/Home, японские клавиши.
+### Keyboard (`zkbd`)
+- Dedicated C860 matrix sense pins, sticky keys, `zkbd_keydesc_us_c860` layout and
+  `xt_keymap_c860` table for the raw mode used by X. Compatible.
+- Check on hardware: Fn combinations, OK/Cancel/Home keys, Japanese keys.
 
-### Звук (`zaudio`, WM8731)
-- `zaudio` по `ZAURUS_ISC860` подключает `wm8731_zaudio.c`; форматы: 16 бит стерео,
-  8/11,025/16/22,05/44,1/48 кГц.
-- Аппаратная частота по умолчанию 48 кГц (`audio0: … 48000Hz, blk … (10ms)`): MP3 (44,1 кГц) и игры
-  (22 кГц) ядро будет ресемплировать программно, плюс 100 прерываний в секунду. На 400 МГц это
-  заметно — на этапе 5 выставлять аппаратную частоту и `hw.audio0.blk_ms` под игру.
-- Надпись «WM8750» в pda_home и плеере — для C3000, поправить тексты (этап 6).
+### Audio (`zaudio`, WM8731)
+- `zaudio` attaches `wm8731_zaudio.c` when `ZAURUS_ISC860` is true; formats: 16-bit
+  stereo, 8/11.025/16/22.05/44.1/48 kHz.
+- Default hardware rate is 48 kHz (`audio0: … 48000Hz, blk … (10ms)`): MP3 (44.1 kHz)
+  and games (22 kHz) would be resampled in software by the kernel, plus 100 interrupts/s.
+  At 400 MHz this is noticeable — set the hardware rate and `hw.audio0.blk_ms` per game.
+- Any "WM8750" label in `pda_home` or the player is C3000-specific and should be updated.
 
-### CF и загрузка
-- На C860 один слот CF → `pcmcia0` → `wdc0` → `wd0`; ядро `ZAURUS_C860` монтирует `wd0a`.
-- Разметка — как ждёт `zboot` (этап 2). Патч повторного чтения MBR защищает от пустого первого
-  чтения после повторного включения PCMCIA (видели в QEMU).
-- `reboot` загружает `/netbsd` через `kloader`, без возврата в прошивку Sharp.
+### CF and Booting
+- On the C860 the single CF slot is `pcmcia0` → `wdc0` → `wd0`; `ZAURUS_C860` mounts `wd0a`.
+- Partition layout matches what `zboot` expects (stage 2). The MBR re-read patch protects
+  against an empty first read after PCMCIA power-up (observed in QEMU).
+- `reboot` loads `/netbsd` via `kloader` without returning to the Sharp ROM (later
+  removed on C860 in favour of `zaurus_c860_poweroff`).
 
-### Питание
-- `zapm` (батарея, APM-интерфейс) есть, **сна нет** — устройство нужно выключать (`halt -p`).
-  Внезапная разрядка: корень с журналом WAPBL, FAT-раздел проверяется `fsck_msdos -p` при загрузке.
+### Power
+- `zapm` (battery, APM interface) is present, **no suspend** — the device must be
+  powered off (`halt -p`). Against sudden power loss: root uses WAPBL journaling, and
+  the FAT partition is checked with `fsck_msdos -p` at boot.
 
-## Проверить на железе (добавлено в `docs/HARDWARE_BOOT.md`)
-1. Картинка не повёрнута, не «двоится» (рабочий стол 640×480 в альбомной ориентации).
-2. Касание стилусом попадает в нужное место; Fn + касание открывает контекстное меню.
-3. Клавиатура в X и в терминале; Fn-клавиши.
-4. Звук играет без заиканий.
-5. `dmesg` в логах: `w100lcd0`, `zkbd0`, `ztp0`, `zaudio0 … WM8731`, `wd0`.
+## Hardware Checklist (Added to `docs/HARDWARE_BOOT.md`)
+1. Picture is not rotated or doubled (640×480 landscape desktop).
+2. Stylus taps hit the intended spot; Fn + tap opens the context menu.
+3. Keyboard works in X and terminal; Fn keys work.
+4. Audio plays without stuttering.
+5. `dmesg` in logs shows: `w100lcd0`, `zkbd0`, `ztp0`, `zaudio0 … WM8731`, `wd0`.

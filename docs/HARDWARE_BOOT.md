@@ -1,28 +1,29 @@
-# Первая загрузка на SL-C860
+# First Boot on the SL-C860
 
-Пошаговая инструкция и чек-лист для первой проверки образа на настоящем устройстве
-(штатная прошивка Sharp, CF-карта 2 ГБ).
+Step-by-step instructions and checklist for testing the image on real hardware
+(stock Sharp firmware, 2 GB CF card).
 
-## Что нужно
-- SL-C860 со штатной прошивкой Sharp, заряженный или от сети.
-- CF-карта 2 ГБ и картридер для Mac.
-- Образ `images/zaurus_cf.img` (собирается `./scripts/02_create_image.sh`).
-- Терминал в прошивке Sharp. Если его нет в меню, нужен пакет терминала
-  (например, `qpe-terminal` / `embeddedkonsole`, ставится как .ipk).
+## Requirements
+- Sharp Zaurus SL-C860 with stock Sharp firmware, charged or on A/C power.
+- 2 GB (or larger) CF card and a card reader for Mac.
+- Image `images/zaurus_cf.img` (or `images/zaurus_cf_public.img`, built by `./scripts/02_create_image.sh`).
+- A terminal in the Sharp firmware. If none is in the menu, install a terminal package
+  (e.g., `qpe-terminal` / `embeddedkonsole` as an `.ipk`).
 
-## 1. Запись образа на карту (Mac)
-Перезапись стирает всё, что было на карте, в том числе сохранения игр. Чтобы их перенести,
-перед последним выключением наберите в терминале NetBSD
-`tar -czf /exchange/saves.tgz -C /games saves`, перед записью скопируйте `saves.tgz` с карты на
-Mac, а после записи положите его в `inbox/` на диске ZAURUS: при загрузке он распакуется в
-`/games/saves` (отчёт — `logs/<загрузка>/inbox.txt`).
-1. Вставьте карту в картридер и найдите её номер диска:
+## 1. Writing the Image to the CF Card (Mac)
+Writing overwrites everything on the card, including saved games. To back up saves,
+run `tar -czf /exchange/saves.tgz -C /games saves` in a NetBSD terminal before shutting
+down, copy `saves.tgz` from the card to your Mac, and after writing the new image
+place `saves.tgz` into `inbox/` on the **ZAURUS** volume: it will be unpacked into
+`/games/saves` on the next boot (logged in `logs/<boot>/inbox.txt`).
+
+1. Insert the card into the reader and find its disk number:
    ```bash
    diskutil list external
    ```
-   Нужна строка размером ~2 ГБ, например `/dev/disk4`. **Проверьте номер дважды:
-   запись на не тот диск сотрёт его.**
-2. Отключите разделы карты и запишите образ (`rdisk` — быстрее):
+   Look for the ~2 GB entry, e.g. `/dev/disk4`. **Double-check the number:
+   writing to the wrong disk will erase it.**
+2. Unmount the card's partitions and write the image (`rdisk` is much faster):
    ```bash
    diskutil unmountDisk /dev/disk4
    ```
@@ -32,134 +33,136 @@ Mac, а после записи положите его в `inbox/` на дис�
    ```bash
    diskutil eject /dev/disk4
    ```
-3. После записи Mac покажет диск **ZAURUS** (FAT) — это нормально, второй раздел
-   (NetBSD) Mac не читает.
+3. Afterwards macOS will mount the **ZAURUS** (FAT) volume — this is normal; macOS
+   cannot read the second (NetBSD) partition.
 
-## 2. Загрузка
+## 2. Booting
 
-### Без терминала (если в прошивке нет ターミナル)
-На карте (`Documents/Install_Files`) лежат пакеты для штатной установки программ:
-1. 設定 → **ソフトウェアの追加/削除** → установить `netbsd-boot_1.1_arm.ipk` с CF-карты.
-2. アプリケーション → значок **NetBSD**: через несколько секунд стартует NetBSD.
-3. Если значок ничего не делает (не хватило прав root), установите `netbsd-boot-now_1.1_arm.ipk`:
-   NetBSD загрузится через 5 с после установки. Для следующей загрузки — удалить его там же и
-   установить снова. Что произошло, видно в `logs/netbsd-boot.log` на карте.
+### Without a Terminal (if Sharp firmware has no Terminal app)
+The card (`Documents/Install_Files`) contains `.ipk` packages for the stock package manager:
+1. Settings (設定) → **Add/Remove Software** (ソフトウェアの追加/削除) → install `netbsd-boot_1.1_arm.ipk` from the CF card.
+2. Applications (アプリケーション) → tap **NetBSD**: NetBSD boots in a few seconds.
+3. If the icon does nothing (insufficient root privileges), install `netbsd-boot-now_1.1_arm.ipk`:
+   NetBSD will boot 5 s after installation finishes. For subsequent boots, remove and
+   reinstall it there. Details are logged in `logs/netbsd-boot.log` on the card.
 
-### Автозагрузка
-`netbsd-autoboot_1.1_arm.ipk`: NetBSD при каждом включении, если вставлена эта карта.
-С версии 1.1 загрузка идёт из `/etc/rc.d/rc5.d/S07netbsd` сразу после службы CF-карт (`S06pcmcia`),
-до сети, USB и Qtopia (1.0 запускался позже, из `qpe.sh`). Установка 1.1 поверх 1.0 сама убирает
-старую строку из `qpe.sh`; удаление пакета убирает `S07netbsd`.
-- Остаться в прошивке Sharp: включить без карты (ожидание карты — до 10 с, при пустом слоте сразу
-  дальше) или положить на карту пустой файл `NOAUTO`.
-- В `logs/netbsd-boot.log` — время от старта ядра Sharp до запуска zboot (`uptime … s`).
+### Autoboot
+`netbsd-autoboot_1.1_arm.ipk`: boots NetBSD on every power-on when this card is inserted.
+Since 1.1, boot runs from `/etc/rc.d/rc5.d/S07netbsd` right after PCMCIA (`S06pcmcia`),
+before networking, USB and Qtopia (1.0 ran later from `qpe.sh`). Installing 1.1 over 1.0
+removes the old line from `qpe.sh`; uninstalling the package removes `S07netbsd`.
+- To stay in Sharp firmware: power on without the card (waits up to 10 s for a card;
+  continues immediately if the slot is empty) or place an empty file named `NOAUTO` on
+  the card.
+- `logs/netbsd-boot.log` records the time from Sharp kernel start to `zboot` (`uptime … s`).
 
-### С терминалом
-1. Вставьте карту в CF-слот Zaurus. Прошивка Sharp смонтирует FAT-раздел как `/mnt/cf`.
-2. Откройте терминал и станьте root:
+### With a Terminal
+1. Insert the card into the Zaurus CF slot. Sharp firmware mounts the FAT partition at `/mnt/cf`.
+2. Open the terminal and become root:
    ```
    su
    ```
-3. Запустите загрузчик:
+3. Run the boot loader:
    ```
    cd /mnt/cf
    insmod -f zbsdmod.o
    ./zboot
    ```
-   Если `./zboot` не запускается (карта смонтирована с `noexec`):
+   If `./zboot` fails to execute (card mounted `noexec`):
    ```
    cp /mnt/cf/zboot /mnt/cf/zbsdmod.o /tmp
    cd /tmp && insmod -f zbsdmod.o && ./zboot
    ```
-4. `zboot` через несколько секунд грузит `hd0a:netbsd`. В его приглашении можно набрать:
-   - `boot hd0a:netbsd -s` — однопользовательский режим (для диагностики);
-   - `boot path:/mnt/cf/netbsd` — запасное ядро с FAT-раздела.
-5. **Первая загрузка** растягивает NetBSD на всю карту и выключает устройство (перезагрузка
-   на C860 = выключение: `kloader` здесь зависал и убран). Включите снова — вторая загрузка
-   включает журнал файловой системы.
+4. `zboot` loads `hd0a:netbsd` after a few seconds. At its prompt you can also type:
+   - `boot hd0a:netbsd -s` — single-user mode (for diagnostics);
+   - `boot path:/mnt/cf/netbsd` — fallback kernel from the FAT partition.
+5. **First boot** grows the NetBSD partition to the full card and powers off (rebooting
+   on the C860 powers off: `kloader` hung there and was removed). Power on again — the
+   second boot enables the FFS WAPBL journal.
 
-`-f` обязателен на C860: `zbsdmod.o` собран под ядро Sharp 2.4.20 (C3000), а в прошивке C860 —
-2.4.18 (`2.4.18-rmk7-pxa3-embedix`), без `-f` будет `kernel-module version mismatch`.
-CF-карта в прошивке C860 смонтирована в `/usr/mnt.rom/cf` (`/mnt/cf` — ссылка на неё).
+`-f` is required on the C860: `zbsdmod.o` was built for Sharp's 2.4.20 kernel (C3000),
+while the C860 runs 2.4.18 (`2.4.18-rmk7-pxa3-embedix`), so without `-f` it reports
+`kernel-module version mismatch`. On C860 firmware the CF card is mounted at
+`/usr/mnt.rom/cf` (`/mnt/cf` is a symlink to it).
 
-## 3. Чек-лист первой загрузки
+## 3. First-Boot Checklist
 
-Отмечайте, докуда дошло. Если что-то не так — сфотографируйте экран.
+Note how far it gets. If something goes wrong, take a photo of the screen.
 
-| # | Что проверить | Как выглядит успех |
+| # | What to check | Expected result |
 |---|---|---|
-| 1 | `insmod -f zbsdmod.o` | без ошибок (предупреждение о версии ядра — нормально) |
-| 2 | `zboot` видит карту | в списке дисков есть `hd0`, раздел NetBSD найден |
-| 3 | Ядро стартует | на экране пошли сообщения `NetBSD 10.2 (ZAURUS_C860)` |
-| 4 | Экран | драйвер `w100lcd0`, текст читается, ориентация правильная (рабочий стол альбомный, не повёрнут боком) |
-| 5 | CF-диск | `wd0 at atabus0`, `root on wd0a`, нет `cannot mount root` |
-| 6 | Первая загрузка | `Growing wd0 MBR partition`, `Resizing /`, затем перезапуск |
-| 7 | Вход | приглашение `zaurus-c860#` |
-| 8 | Клавиатура | буквы, цифры, Shift, Fn, стрелки печатают то, что на клавишах |
-| 9 | Рабочий стол | появилась панель pda_home |
-| 10 | Тачскрин | касание стилусом попадает туда, куда нажали; Fn + касание = правая кнопка; стрелки-курсора на экране нет — так задумано (X с `-nocursor`) |
-| 11 | Звук | Audio & Media → тестовая мелодия слышна |
-| 12 | Каталог игр | карточка 1 открывает список (Doom, NES); стрелки, Enter, касание стилусом |
-| 13 | Doom | запускается, управление работает, после выхода — снова каталог |
-| 14 | NES | игра идёт плавно, звук без заиканий; F5 или 5 — сохранение, F8 или 8 — загрузка, Cancel (Esc) или Q — выход; в каталоге у игры появляется метка SAVE |
-| 15 | Выключение | `poweroff` (или карточка питания на рабочем столе) выключает устройство; `reboot` — тоже выключение |
+| 1 | `insmod -f zbsdmod.o` | No errors (kernel-module version warning is normal) |
+| 2 | `zboot` sees the card | `hd0` appears in the disk list, NetBSD partition found |
+| 3 | Kernel starts | `NetBSD 10.2 (ZAURUS_C860)` messages appear on screen |
+| 4 | Display | `w100lcd0` driver, readable text, correct landscape orientation (not sideways) |
+| 5 | CF disk | `wd0 at atabus0`, `root on wd0a`, no `cannot mount root` |
+| 6 | First boot | `Growing wd0 MBR partition`, `Resizing /`, then power off |
+| 7 | Shell / login | `zaurus-c860#` prompt (or direct desktop autologin) |
+| 8 | Keyboard | Letters, digits, Shift, Fn, arrow keys match their labels |
+| 9 | Desktop | `pda_home` dashboard appears |
+| 10 | Touchscreen | Stylus taps land at the touched point; Fn + tap = right click; no mouse cursor arrow (X runs with `-nocursor`) |
+| 11 | Audio | Audio & Media → test audio plays cleanly |
+| 12 | Game catalog | Card 1 opens the list (Doom, NES); arrows, Enter, stylus tap |
+| 13 | Doom | Launches, controls work, returns to catalog on exit |
+| 14 | NES | Runs smoothly, clean audio; F5 or `5` saves, F8 or `8` loads, Cancel (Esc) or `Q` exits; `SAVE` badge appears in catalog |
+| 15 | Power off | `poweroff` (or holding the power key for 1 s) turns the device off; `reboot` also powers off |
 
-## 4. Логи
-После загрузки выключите устройство (`poweroff`, см. п. 15), вставьте карту в Mac и откройте диск
-**ZAURUS** → `logs/`. Каждая загрузка — отдельная папка `NNNN-дата`:
+## 4. Logs
+After booting, power off (`poweroff`, see item 15), insert the card into your Mac and
+open **ZAURUS** → `logs/`. Each boot gets its own `NNNN-date` folder:
 
-| Файл | Что внутри |
+| File | Contents |
 |---|---|
-| `dmesg.txt` | что ядро нашло из железа |
-| `selftest.txt` | экран, клавиатура, тачскрин, звук, память, swap, место (через 45 с после загрузки) |
-| `rc.txt` | вывод загрузки системы; после каждого сценария `rc.d` — время от старта ядра, с |
-| `boottime.txt` | запуск X, готовность X, рабочий стол на экране (с от старта ядра) |
-| `update.txt` | что заменено из `inbox/update/` (если что-то было) |
-| `Xorg.0.log` | запуск графики |
-| `messages.txt`, `pdagui.log` | системный журнал и рабочий стол (пишутся при выключении) |
-| `games.log` | вывод игр, запущенных из каталога (ошибки, кадры в секунду NES) |
+| `dmesg.txt` | Hardware detected by the kernel |
+| `selftest.txt` | Display, keyboard, touchscreen, audio, memory, swap, disk space (45 s after boot) |
+| `rc.txt` | System boot output; elapsed seconds from kernel start after each `rc.d` script |
+| `boottime.txt` | X start, X ready, desktop on screen (seconds from kernel start) |
+| `update.txt` | Files replaced from `inbox/update/` (if any) |
+| `Xorg.0.log` | X server startup log |
+| `messages.txt`, `pdagui.log` | System log and desktop output (saved on shutdown) |
+| `games.log` | Output of games launched from the catalog (errors, NES fps) |
 
-Пришлите самую новую папку (или все) — по ним разберём, что не заработало.
+If a boot stops before FAT is mounted, no logs will be saved — take a photo of the last
+lines on screen.
 
-Если загрузка обрывается раньше, чем смонтирован FAT, логов не будет: тогда нужна фотография
-экрана с последними строками.
+## Keys and Power (C860, since 2026-10-26)
+- **Fn+1 / Fn+2** — volume −/+, **Fn+3 / Fn+4** — brightness −/+ (work everywhere, including inside games).
+- **Power button**: short press toggles the screen off/on (NetBSD has no suspend), hold 1 s to power off.
+- **Status** card on the desktop: battery and A/C status, volume and brightness −/+ buttons.
+- **Battery**: NetBSD reports charge and **charges** from A/C (since 2026-10-27): orange LED
+  lights while charging, Status shows `charging`, then `full`. If charging fails (`error` or
+  LED stays off), charge in Sharp firmware and inspect `sysctl hw.zapm` in `selftest.txt`.
+  Below ~5% without A/C, the system powers off automatically (30 s countdown window; plugging
+  in the charger cancels it).
+- **320×240 mode for games**: run `qvgatest` in a terminal — shows a 5 s test pattern (white
+  border, colour bars, checkerboard, red diagonal), then restores the desktop. If the screen
+  stays garbled, power cycle the device.
+- **Hinge sensor**: run `hingetest` in a terminal — steps through six positions (open, swivelled,
+  tablet, back, closed, open): 5 s to switch, 10 s recording; keep closed while counting to 20.
+  Saves results to `hinge.txt` on FAT.
+- **Tablet mode** (since 2026-10-28): fold the screen face-up — after ~1 s the desktop
+  switches to portrait (2×3 cards). Side jog wheel selects a card, side OK opens it, stylus
+  tap also opens. If upside down, tap **TURN 180** at the bottom (saved in `/root/.pda_portrait`).
+  Keys under the screen are disabled in tablet mode (except side buttons and power). Apps
+  launched from the desktop (terminal, games) stay landscape. Closing the lid turns off the
+  screen and disables touch; opening turns it back on.
 
-## Клавиши и питание (C860, с 26.10.2026)
-- **Fn+1 / Fn+2** — громкость −/+, **Fn+3 / Fn+4** — яркость −/+ (работают везде, и в играх).
-- **Кнопка питания**: коротко — погасить/включить экран (сна у NetBSD нет), удержать 1 с — выключение.
-- Карточка **Status** на рабочем столе: батарея и сеть, громкость и яркость кнопками −/+.
-- Батарея: NetBSD показывает заряд и **заряжает** от сети (с 27.10.2026): при зарядке горит оранжевый
-  светодиод, в «Status» — «charging», по окончании — «full». Если зарядка не идёт («error» или светодиод
-  не горит) — заряжайте в прошивке Sharp и пришлите логи (`sysctl hw.zapm` в `selftest.txt`). При
-  разряде ниже ~5% без сети система сама выключится (окно с отсчётом 30 с, зарядка отменяет).
-- Режим 320×240 для игр: в терминале `qvgatest` — 5 секунд тестовая картинка (белая рамка по краям, цветные
-  полосы, шахматка, красная диагональ), затем снова рабочий стол. Если экран остался испорченным —
-  выключить и включить.
-- Положение петли: в терминале `hingetest` — проводит по шести положениям (открыт, экран развёрнут,
-  планшет, обратно, закрыт, открыт): на каждое 5 с, чтобы перейти, и 10 с записи; закрытым держать,
-  считая до 20. В конце спрашивает, где петля и боковые кнопки, когда держите как планшет. Итог —
-  в `hinge.txt` на FAT.
-- **Планшет** (с 28.10.2026): сложите экран экраном вверх — через ~1 с рабочий стол встаёт в портрет
-  (карточки 2×3). Колёсико сбоку — выбор карточки, боковая OK — открыть, касание — тоже открыть.
-  Если картинка вверх ногами — кнопка **TURN 180** внизу (запоминается в `/root/.pda_portrait`).
-  Клавиатура под экраном в планшете не работает (кроме кнопок сбоку и питания). Программы, открытые
-  со стола (терминал, игры), остаются горизонтальными. Закрытая крышка гасит экран и отключает касания,
-  открытие — включает.
+## 5. Transferring Files from a Computer
+Place files on the **ZAURUS** FAT volume in `inbox/`:
+- `*.nes` → moved to `/games/roms`;
+- `*.wad` → moved to `/games/doom` (lowercased);
+- `fallout1/`, `fallout2/` folders → moved to `/games/` (with Zaurus configs applied).
 
-## 5. Файлы с компьютера
-Положите на диск **ZAURUS** в папку `inbox/`:
-- `*.nes` — попадут в `/games/roms`;
-- папки `fallout1/`, `fallout2/` — данные игр, попадут в `/games/`.
+On the next boot NetBSD moves them and logs what was moved in `logs/.../inbox.txt`.
+The FAT partition is 64 MB, so transfer large files in parts (or via SD card).
 
-При следующей загрузке NetBSD перенесёт их и запишет в `logs/…/inbox.txt`, что перенесено.
-Размер FAT-раздела — 64 МБ, большие данные переносите частями (или через SD-карту — в планах).
+### Updating Without Rewriting the Card
+`inbox/update/` mirrors the root tree: `inbox/update/games/nes/nes` replaces `/games/nes/nes`,
+and `inbox/update/netbsd` updates the kernel (effective on the next boot). On boot, each
+file is written alongside and atomically renamed over the old one (preserving ownership and
+permissions; new executables get `755`). Backups go to `/var/backup/update-<date>/`
+(last 5 updates kept), logged in `logs/.../update.txt`. Saves and settings are untouched.
+To roll back the last update: create an empty file `inbox/rollback` (removes newly added
+files from that update and restores backups).
 
-### Обновление без перезаписи карты
-`inbox/update/` повторяет дерево корня: `inbox/update/games/nes/nes` заменит `/games/nes/nes`,
-`inbox/update/netbsd` — ядро (действует со следующего включения). При загрузке каждый файл
-записывается рядом и переименовывается поверх старого (права и владелец сохраняются, новым
-программам — 755), старые копии — в `/var/backup/update-<дата>/` (последние 5 обновлений),
-отчёт — `logs/…/update.txt`. Сохранения и настройки не трогаются.
-Откат последнего обновления: пустой файл `inbox/rollback` (новые файлы того обновления удаляются).
-
-Почему именно эти пункты и что уже проверено по исходникам — `docs/C860_REVIEW.md`.
+See `docs/C860_REVIEW.md` for why these checks exist and what was verified from kernel sources.

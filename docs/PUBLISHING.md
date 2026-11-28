@@ -1,56 +1,61 @@
-# Выпуск публичной версии
+# Publishing a Public Release
 
-Домашняя сборка (`make`, `images/zaurus_cf.img`, данные из `gamedata/`) остаётся для своего Zaurus.
-Для публикации — отдельные сборка, выпуск и репозиторий.
+The home build (`make`, `images/zaurus_cf.img`, game data from `gamedata/`) stays for
+your own Zaurus. Publishing uses a separate build, release directory, and git repository.
 
-## 1. Образ и проверка
+## 1. Build and Test the Public Image
 ```bash
 make public
 ```
 ```bash
 make test PROFILE=public
 ```
-`make public` каждый раз собирает корень `build/public/rootfs` с нуля: в нём нет ничего из
-`gamedata/`, для Doom — Freedoom, часовой пояс UTC.
+`make public` builds `build/public/rootfs` from scratch every time: nothing from
+`gamedata/` is included, Doom uses Freedoom, and the time zone is UTC.
 
-## 2. Файлы выпуска
+## 2. Release Artifacts
 ```bash
 make release VERSION=0.1
 ```
-`scripts/07_release.sh` сначала ищет в публичной сборке данные игр (файлы с тем же содержимым,
-что в `gamedata/`, любые `.wad` кроме Freedoom, `.nes` кроме тестового, данные Fallout) и при
-находке останавливается. Затем кладёт в `build/release/0.1/`: `zaurus_cf_public-0.1.img.xz`,
-ядро C860, исходники (этот репозиторий и upstream-архивы: doomgeneric, SDL, InfoNES, nes,
-Fallout CE, nnn), `RELEASE_NOTES.md`, `SHA256SUMS`. С `NETBSD_SOURCES=1` — ещё наборы исходников
-NetBSD 10.2, из которых собрана система (~560 МБ).
+`scripts/07_release.sh` first scans the public build for any game data (matching files
+from `gamedata/`, any `.wad` other than Freedoom, any `.nes` other than the test ROM,
+or Fallout data) and aborts if anything is found. It then writes to `build/release/0.1/`:
+- `zaurus_cf_public-0.1.img.xz`
+- `netbsd-ZAURUS_C860-0.1.gz` (C860 kernel)
+- `zaurus_os-0.1-sources.tar.gz` (this repository + upstream tarballs: doomgeneric, SDL,
+  InfoNES, nes, Fallout CE, nnn)
+- `RELEASE_NOTES.md`, `SHA256SUMS`
 
-## 3. Публичный репозиторий
-В истории домашнего репозитория остался `doom1.wad`, а в коммитах — имя машины. Поэтому публичный
-репозиторий отдельный: `make export` кладёт файлы текущего коммита в `build/public-repo` одним
-коммитом поверх прошлых экспортов. Автор публичных коммитов задаётся один раз:
+With `NETBSD_SOURCES=1`, it also includes the NetBSD 10.2 source sets (~560 MB).
+
+## 3. Public Git Repository
+The home repository history contains `doom1.wad` and local machine details, so the
+public repository is separate: `make export` exports the current `HEAD` tree into
+`build/public-repo` as a single clean commit. Configure the author once:
 ```bash
-git -C build/public-repo config user.name "Имя"
+git -C build/public-repo config user.name "Name"
 ```
 ```bash
-git -C build/public-repo config user.email "адрес"
+git -C build/public-repo config user.email "email@example.com"
 ```
 ```bash
 make export
 ```
-Скрипт ничего не отправляет. Первый раз — завести пустой репозиторий на GitHub или Codeberg,
-затем:
+The script does not push automatically. On the first run, create an empty repository on
+GitHub or Codeberg, then:
 ```bash
-git -C build/public-repo remote add origin <адрес репозитория>
+git -C build/public-repo remote add origin <repo-url>
 ```
 ```bash
 git -C build/public-repo push -u origin main
 ```
 
-## 4. Выпуск на GitHub
-Новый Release с тегом `v0.1`, текст — из `RELEASE_NOTES.md`, файлы — из `build/release/0.1/`
-(каждый меньше 2 ГБ). Копию стоит положить и на archive.org.
+## 4. GitHub Release
+Create a new Release with tag `v0.1`, paste `RELEASE_NOTES.md` as the description, and
+attach the files from `build/release/0.1/` (each under 2 GB). Consider mirroring to
+archive.org as well.
 
-## Перед выпуском
-- проверить публичный образ на C860 (хотя бы загрузку, Doom/Freedoom, NES, выключение);
-- обновить таблицу «на C860 / в QEMU» в `README.md` и `README.ru.md`;
-- `LICENSE`: сейчас «the zaurus_os authors» — при желании поставить своё имя.
+## Pre-Release Checklist
+- Test the public image on a real C860 (at least boot, Doom/Freedoom, NES, power off).
+- Update the "On a real SL-C860 / In QEMU" table in `README.md` and `README.ru.md`.
+- Check `LICENSE` (currently credited to "the zaurus_os authors").

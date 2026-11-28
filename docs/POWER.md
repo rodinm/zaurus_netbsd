@@ -1,140 +1,83 @@
-# Энергосбережение на SL-C860 под NetBSD 10.2
+# Power Management on the SL-C860 under NetBSD 10.2
 
-Разбор по исходникам NetBSD 10.2 (`src/sys/arch/zaurus`, `src/sys/arch/arm/xscale`), 25.10.2026.
-Расход энергии можно измерить только на устройстве: QEMU потребление не моделирует.
+Reviewed from NetBSD 10.2 sources (`src/sys/arch/zaurus`, `src/sys/arch/arm/xscale`),
+2026-10-25. Power draw can only be measured on real hardware: QEMU does not model power.
 
-## Что есть сейчас
+## Current State
 
-| Механизм | Состояние для C860 | Где в коде |
+| Mechanism | Status on C860 | Source |
 |---|---|---|
-| Простой процессора | **работает**: в простое ядро усыпляет ядро CPU (`cpu_idle` → `xscale_cpu_sleep`, режим idle PXA) | `arm/xscale` |
-| Сон (suspend/standby) | **нет**: `zapm_set_powstate` для STANDBY и SUSPEND — заглушки `/* XXX */` | `zaurus/dev/zapm.c` |
-| Батарея, зарядка, сеть | с 26.10.2026 `zapm` на C860 показывает заряд (MAX1111), сеть и крышку (`apm`, карточка Status; показания проверены на C860 27.10.2026). С 27.10.2026 **заряжает** (см. ниже), ждёт проверки на устройстве (`patches/kernel-zaurus-c860-keys-power-battery.patch`) | `zapm.c` |
-| АЦП батареи MAX1111 | на C860: канал 4 — напряжение батареи, 2 — температура (вывод 21 = 1), 6 — напряжение сети | `zssp.c`, `zapm.c` |
-| Подсветка и яркость | работает через `wsconsctl` (`display.backlight`, `display.brightness`), но для C860 взята таблица C3000 с пометкой «XXX: Is this okay for C7x0/860?» | `lcdctl.c` |
-| Кодек звука WM8731 | **работает**: уходит в режим ожидания, когда звук не играет | `wm8731_zaudio.c` |
-| Частота процессора | **нет для PXA255**: смена частоты есть только для PXA27x | `pxa2x0_apm.c` |
-| Кнопка питания | с 26.10.2026: коротко — экран выкл./вкл., удержание 1 с — `sysmon` → `powerd` → `shutdown -p` | `zkbd.c` |
-| Выключение питания | **с 03.11.2026 (на C860 не проверено)**: `halt -p` (и удержание кнопки питания) гасит подсветку и зелёный светодиод и делает сброс сторожевым таймером — `zaurus_c860_poweroff()`, `patches/kernel-zaurus-c860-poweroff.patch`. Зелёный светодиод выключен — загрузчик Sharp не стартует прошивку, а выключает устройство; кнопка питания включает (как Linux `corgi_poweroff()`; так же уже выключал `reboot`). Было 02.11: свой сон PXA255 с PSPR = 0 — 03.11 после выключения по бездействию кнопка питания его не разбудила, помогло только вынуть батарею | `zaurus/zaurus/machdep.c` |
-| Наши программы | не мешают: pda_home в простое ждёт события X (`XNextEvent`), без опроса; cron, сеть, лишние демоны выключены | `apps/pda`, `rc.conf` |
+| CPU idle | **Works**: kernel puts CPU to sleep when idle (`cpu_idle` → `xscale_cpu_sleep`, PXA idle mode) | `arm/xscale` |
+| Sleep (suspend/standby) | **Not implemented**: `zapm_set_powstate` for STANDBY and SUSPEND are `/* XXX */` stubs | `zaurus/dev/zapm.c` |
+| Battery, charging, A/C | Since 2026-10-26 `zapm` reports battery (MAX1111), A/C and lid (`apm`, Status card; verified on C860 2026-10-27). Since 2026-10-27 **charging** is implemented (awaiting hardware verification; `patches/kernel-zaurus-c860-keys-power-battery.patch`) | `zapm.c` |
+| MAX1111 battery ADC | On C860: channel 4 = battery voltage, 2 = temperature (GPIO 21 = 1), 6 = A/C voltage | `zssp.c`, `zapm.c` |
+| Backlight & brightness | Works via `wsconsctl` (`display.backlight`, `display.brightness`), though C860 uses the C3000 table marked `/* XXX: Is this okay for C7x0/860? */` | `lcdctl.c` |
+| WM8731 audio codec | **Works**: enters standby when no audio is playing | `wm8731_zaudio.c` |
+| CPU frequency scaling | **Not available for PXA255**: frequency scaling exists only for PXA27x | `pxa2x0_apm.c` |
+| Power button | Since 2026-10-26: short press toggles screen off/on; hold 1 s → `sysmon` → `powerd` → `shutdown -p` | `zkbd.c` |
+| Power off | **Since 2026-11-03 (untested on C860)**: `halt -p` (and 1 s power button hold) turns off backlight and green LED and triggers watchdog reset — `zaurus_c860_poweroff()`, `patches/kernel-zaurus-c860-poweroff.patch`. With green LED off, the Sharp boot loader halts instead of starting the ROM; power key boots again (same as Linux `corgi_poweroff()`). Earlier 2026-11-02 PXA255 sleep with `PSPR = 0` failed to wake on 2026-11-03 after idle poweroff (required removing the battery) | `zaurus/zaurus/machdep.c` |
+| Userland apps | Idle-friendly: `pda_home` blocks on `XNextEvent` with no polling; cron, networking and unused daemons are disabled | `apps/pda`, `rc.conf` |
 
-Главные потребители энергии у C860 — подсветка экрана, процессор и CF-карта. Сна нет,
-поэтому основная экономия — гасить подсветку в бездействии и выключаться, а не «засыпать».
+The largest power consumers on the C860 are the screen backlight, the CPU, and the CF card.
+Because suspend-to-RAM is absent, power saving relies on turning off the backlight when idle
+and powering off rather than sleeping.
 
-## Сделано (уровень 1, 25.10.2026)
-- `/usr/bin/pda_idle` (запускается из `.xinitrc`, настройки `/etc/pda_idle.conf`): приглушение
-  через 30 с, подсветка выкл. через 2 мин, возврат по касанию/клавише; через 15 мин — окно с
-  отсчётом 30 с и `shutdown -p` (не во время работы `pda_player`). Перед выключением гасит подсветку,
-  потому что питание ядро отключить не умеет. Заставка X отключена (`xset s off`).
-- 03.11.2026: сроки меняются в «Настройках» (`pda_settings`, карточка 5): программа переписывает
-  `/etc/pda_idle.conf`, а `pda_idle` перечитывает его по SIGHUP (в QEMU проверено). Найдено попутно:
-  проверка «играет музыка» (`pgrep -x pda_player`) никогда не срабатывала, потому что `pgrep`
-  в NetBSD сравнивает `argv[0]`, а плеер запускается как `/usr/bin/pda_player`. Теперь шаблон
-  `(.*/)?pda_player`.
-- 03.11.2026: яркость пользователя хранится в `/var/db/pda_brightness` (`apps/pda/pda_dev.h`).
-  `pda_idle` ставит её при запуске и записывает, когда приглушает экран и когда останавливается
-  (SIGTERM от `halt`, пропал X), — так замечаются Fn+3/Fn+4, которые обрабатывает ядро.
-  Записывается выбранная яркость, а не приглушённая.
-- 03.11.2026 (вечер): C860 завис в «Настройках» при быстрой смене часа, кнопка питания не отвечала
-  (короткое нажатие обрабатывает ядро — значит, встало или упало оно). Причина не найдена, что
-  сделано — `docs/ROADMAP.md`. Если повторится: при тексте ядра и `db{0}>` на экране — фото и
-  `reboot` (выключит); иначе — вынуть аккумулятор, журналы той загрузки появятся на FAT при
-  следующей (`no-shutdown.txt` в её папке).
-- `rc.local`: через 90 с после загрузки `atactl wd0 setidle 120` — режим ожидания CF после 2 мин без
-  обращений (`setstandby` усыплял карту сразу, и её пробуждение стоило загрузке 2,2 с на C860).
-- Проверено в QEMU: приглушение, выключение и возврат подсветки, окно отсчёта, отмена клавишей,
-  выключение до «halted». Эффект на батарее — только на устройстве.
+## Implemented (Level 1, 2026-10-25)
+- `/usr/bin/pda_idle` (started from `.xinitrc`, configured in `/etc/pda_idle.conf`): dims
+  backlight after 30 s, turns backlight off after 2 min, wakes on any tap or key; after
+  15 min shows a 30 s countdown window and runs `shutdown -p` (skipped while `pda_player` is
+  running). Turns off backlight before shutting down. X screensaver is disabled (`xset s off`).
+- 2026-11-03: timeouts can be edited in **Settings** (`pda_settings`, card 5), which updates
+  `/etc/pda_idle.conf` and sends `SIGHUP` to `pda_idle` (verified in QEMU). Fixed `pgrep`
+  matching `/usr/bin/pda_player` with `(.*/)?pda_player` (NetBSD `pgrep -x` matches `argv[0]`).
+- 2026-11-03: user brightness is persisted in `/var/db/pda_brightness` (`apps/pda/pda_dev.h`).
+  `pda_idle` restores it on startup and saves it when dimming or exiting (catching kernel-handled
+  Fn+3/Fn+4 changes), never saving the dimmed value.
+- 2026-11-03 (evening): C860 hung in Settings while changing the hour rapidly; power button did
+  not respond (kernel stopped/panicked). Mitigations in `docs/ROADMAP.md` (1.5 s debounce,
+  `patches/kernel-wsdisplay-panic-over-x.patch`, `no-shutdown.txt` log recovery).
+- `rc.local`: 90 s after boot runs `atactl wd0 setidle 120` — puts CF into idle mode after
+  2 min without I/O (`setstandby` slept the card immediately, costing 2.2 s on boot).
+- Verified in QEMU: dim, backlight off/on, countdown window, key cancel, clean halt.
 
-## Зарядка (27.10.2026, по Linux `sharpsl_pm.c` и `corgi_pm.c`, C860 = husky)
-- Выводы: 38 — зарядка вкл., 43 — 0 (так Linux держит его без сна), 13 — оранжевый светодиод,
-  16 — «заряжено» (прерывание), 1 — сеть, 11 — крышка батареи; 42 (нагрузка для замера) не трогается.
-- Зарядка включается при сети и закрытой крышке, если температура батареи (MAX1111, канал 2) не выше
-  0xe0 и напряжение сети в 0x34–0x9b — как в Linux; проверка повторяется раз в минуту. Первый сигнал
-  «заряжено» перезапускает зарядное устройство, второй — конец (как `sharpsl_chrg_full_timer`).
-  Не дольше 6 ч. Полная батарея подзаряжается, когда опустится ниже ~80% (205); после ошибки —
-  только после переподключения сети. При выключении NetBSD зарядка отключается (`zapm_shutdown`):
-  остановленную систему никто не контролирует.
-- Процент: без зарядки — таблица Linux `_noac` (213 → 100%, 175 → 5%), во время зарядки напряжение
-  выше — таблица `_acin`. Ниже 185 — «low», ниже 175 — «critical».
-- `sysctl hw.zapm`: `battery`, `temperature`, `acin` (сырые значения MAX1111), `charge`
-  (−1 ошибка, 0 нет, 1 заряжается, 2 заряжена). Сообщения `zapm0: charging…`, `charged in N min`,
-  `not charging: …` — в `messages.txt`; `hw.zapm` — в `selftest.txt`.
-- Карточка «Status»: «charging», «full», «error» после процента. `pda_idle` при «critical» без сети
-  (не чаще раза в минуту) показывает окно с отсчётом 30 с и выключает систему; подключение зарядки
-  отменяет.
+## Charging (2026-10-27, from Linux `sharpsl_pm.c` and `corgi_pm.c`, C860 = husky)
+- Pins: GPIO 38 = charger enable, 43 = 0 (kept low), 13 = orange LED, 16 = charge-full
+  (interrupt), 1 = A/C present, 11 = battery cover; 42 (measurement load) untouched.
+- Charging starts when A/C is present and cover is closed, if battery temperature (MAX1111
+  ch 2) ≤ `0xe0` and A/C voltage (ch 6) is in `0x34–0x9b`; re-checked every minute. First
+  charge-full signal restarts the charger, second ends it (matching `sharpsl_chrg_full_timer`).
+  6 h max limit. Recharges below ~80% (`205`); after an error, only on A/C replug. Charging
+  is disabled on shutdown (`zapm_shutdown`).
+- Percentage tables: Linux `_noac` on battery (`213` → 100%, `175` → 5%), `_acin` while
+  charging. Below `185` = `low`, below `175` = `critical`.
+- `sysctl hw.zapm`: `battery`, `temperature`, `acin` (raw MAX1111), `charge` (−1 error, 0 off,
+  1 charging, 2 full). Kernel messages logged in `messages.txt`; `hw.zapm` in `selftest.txt`.
+- Status card shows `charging`, `full`, `error`. At `critical` without A/C, `pda_idle` shows
+  a 30 s shutdown countdown (cancelled if A/C is connected).
 
-## Предложения
+## Proposals
 
-### Уровень 1 — без изменений ядра, можно сделать сейчас
+### Level 1 — No Kernel Changes (Done)
+1. **Backlight dimming & off on idle** (`pda_idle` via `libXss` XScreenSaver extension).
+2. **Auto power-off instead of sleep** (15 min idle → 30 s warning → `shutdown -p now`).
+3. **CF idle timeout** (`atactl wd0 setidle 120` after 90 s).
+4. **Fewer wakeups & writes** (`noatime`, `/tmp` on tmpfs, no cron/network).
 
-1. **Гашение подсветки при бездействии.** Маленький демон под X (`pda_idle`): бездействие берёт
-   из расширения XScreenSaver (`libXss` уже есть в образе), через 30 с приглушает подсветку
-   (`wsconsctl -d -w brightness=1`), через 2 мин выключает её (`backlight=0`), при касании или
-   нажатии возвращает. Интервалы — в файле настроек. Ожидаемый эффект — самый большой из всех
-   пунктов. Риск: таблица яркости C3000 на C860 может работать неточно (см. п. 8).
-2. **Автовыключение вместо сна.** Тот же демон: после 15 мин бездействия — предупреждение на экране
-   и через 30 с `shutdown -p now`. При выключении скрипт `exchange` уже сохраняет логи; игры —
-   сохраняются сами (Doom, эмулятор NES — сохранения в `/games/saves`). Повторное включение —
-   через `zboot`, как обычная загрузка.
-3. **CF-карта в режим ожидания.** Через 90 с после загрузки `atactl wd0 setidle 120`: после 2 мин
-   без обращений карта переходит в режим низкого потребления. Пробуждение карты на C860 — ~2 с
-   (замер загрузки 26.10.2026), поэтому не сразу и не чаще.
-4. **Меньше пробуждений и записей.** Уже сделано: нет cron, сети, `noatime`, `/tmp` в памяти.
-   Добавить: в играх аппаратная частота звука 22 кГц и крупные блоки (`hw.audio0.blk_ms`) —
-   меньше прерываний, меньше работы процессора на пересчёт частоты.
+### Level 2 — Kernel Changes (Hardware Verification Needed)
+0. **Real power-off** — switched on 2026-11-03 to Sharp boot loader power-off (`corgi_poweroff()`:
+   green SCOOP LED off + watchdog reset). Replaced the earlier 2026-11-02 PXA255 `PWRMODE = 3`
+   sleep approach which failed to wake on 2026-11-03.
+5. **Battery & charging on C860** — `zapm` MAX1111 + GPIO + critical battery shutdown.
+6. **Power button → shutdown** via `sysmon_pswitch` and `powerd`.
+7. **Keyboard brightness** — Fn+3/Fn+4 in `zkbd` → `lcdctl`.
+8. **C860 backlight table** — verify against Linux `corgi_lcd` if needed.
+9. **PXA255 CPU frequency scaling: 200 / 300 / 400 MHz** via `sysctl` (CCCR + frequency change
+   sequence). Moderate gain since PXA255 on Zaurus does not scale voltage with frequency;
+   medium risk (SDRAM/W100 timings).
 
-### Уровень 2 — правки ядра, нужна проверка на устройстве
-
-0. **Настоящее выключение** — 03.11.2026 переделано на выключение загрузчиком Sharp, как в Linux
-   (`corgi.c`, `corgi_poweroff()` для C7x0/C860): зелёный светодиод SCOOP погашен — загрузчик после
-   сброса сторожевым таймером не стартует прошивку, а держит устройство выключенным до кнопки
-   питания (зажжён — перезапуск). Тот же сброс делает `zaurus_restart()`, поэтому `reboot` на C860
-   с первой загрузки выключал устройство, и включение кнопкой после него работало. Свой сон ниже
-   оказался ненадёжным: 03.11 `pda_idle` выключил систему по бездействию (`run-20261103`, батарея
-   полная, без зарядки), кнопка питания не разбудила, помогло только вынуть батарею; удачная
-   проверка 02.11, по словам пользователя, могла быть ложной. Почему не просыпался — неизвестно
-   (загрузчик после сна с PSPR = 0? частота 99,5 МГц, оставленная в CCCR, — Linux перед сном
-   возвращает прежнюю). Прежний способ (02.11.2026, сон PXA255) — по Linux
-   2.6.26 `corgi_pm.c`, `pxa25x.c`): частота ядра снижается до 99,5 МГц (при шине выше 133 МГц выходы
-   GPIO в сне непредсказуемы, ошибка PXA255), выходы держат текущие уровни (`PGSR`), из стробов
-   клавиатуры в сне включён только строб 0 (кнопка питания), будят KEY_INT (GPIO 0) и сеть (GPIO 1) по
-   фронту от текущего уровня, `PSPR = 0` (загрузчик Sharp прыгает по PSPR, только если там адрес —
-   Linux после возобновления обнуляет его), затем `PWRMODE = 3`. Если кнопка питания не разбудит —
-   подключить зарядку; не поможет и это — вынуть батарею (как раньше при зависании). Что выяснено 28.10.2026: кнопка
-   питания C860 — в матрице клавиатуры (строб 0, линия опроса 7: KC 7), а будить PXA255 могут
-   только GPIO 0–15 (PWER); в Linux corgi в сне остаётся включённым только строб 0, а пробуждает
-   KEY_INT (GPIO 0) — повторить. Куда загрузчик Sharp прыгает после сна (PSPR), неизвестно: в PSPR
-   положить адрес заглушки в RAM, которая делает сброс сторожевым таймером (`zaurus_restart`), — тогда
-   при любом поведении загрузчика будет обычный старт прошивки Sharp. Реализовать `zapm_poweroff` —
-   погасить подсветку и W100, перевести PXA255 в режим sleep с пробуждением по кнопке питания
-   (GPIO0) без адреса возобновления: при пробуждении загрузчик Sharp делает обычный старт.
-   Это намного проще полноценного сна (ничего не сохраняем) и превращает «halt» в выключение.
-
-5. **Батарея и зарядка на C860** (самое полезное из ядерного). Задать в `zapm` выводы C860
-   (сеть, «заряжено», крышка батареи) и каналы MAX1111 по описанию платы corgi (Linux
-   `corgi_pm`/`sharpsl_pm`). Тогда заработают `apm`/`envstat`, индикатор заряда в pda_home и
-   **автоматическое выключение при критическом заряде** через `powerd` — защита от внезапного
-   обесточивания посреди записи на CF.
-6. **Кнопка питания → выключение.** Подключить её к `sysmon_pswitch`: `powerd` вызывает
-   `/etc/powerd/scripts/power_button` (короткое нажатие — погасить экран, долгое — выключить).
-7. **Яркость с клавиатуры.** `lcdctl` уже регистрирует события «ярче/темнее»; нужно назначить
-   им клавиши C860 (Fn-комбинации).
-8. **Таблица подсветки C860.** Сверить с драйвером corgi (Linux `corgi_lcd`): уровни яркости
-   и управляющие сигналы; поправить `lcdctl` для C7x0/860.
-9. **Частота процессора PXA255: 200 / 300 / 400 МГц** через `sysctl` (смена CCCR и
-   frequency change sequence; в NetBSD есть только для PXA27x). Режим «эко» для чтения и
-   терминала, полная частота для игр. Выигрыш умеренный: PXA255 на Zaurus не снижает напряжение
-   вместе с частотой. Риск средний (тайминги SDRAM, W100).
-
-### Уровень 3 — большой проект
-
-10. **Настоящий сон (suspend-to-RAM).** Для zaurus в NetBSD его нет; в `pxa2x0_apm.c` есть
-    перенесённая из OpenBSD реализация для PXA27x (C3000). Для C860 нужно: режим sleep PXA255,
-    сохранение и восстановление W100, повторная инициализация PCMCIA/CF, пробуждение по
-    клавиатуре, переход через загрузчик Sharp при пробуждении (вектор возобновления). Это недели
-    работы с отладкой только на железе, желательно с последовательным кабелем. Предлагаю отложить:
-    пункты 1–2 и 5 дают основную пользу без этого риска.
-
-## Рекомендуемый порядок
-1 → 2 → 3 (сделано) → 0 (выключение) → 5 → 6 → 8 → 7 (после первой загрузки на C860, по логам)
-→ 9 → 10 (по желанию).
+### Level 3 — Major Project
+10. **True suspend-to-RAM.** Not present in NetBSD for `zaurus`; `pxa2x0_apm.c` only has an
+    OpenBSD-ported implementation for PXA27x (C3000). On the C860 this requires: PXA255 sleep
+    mode, saving/restoring W100, re-initializing PCMCIA/CF, keyboard wakeup, and Sharp boot
+    loader resume vector (`PSPR`). Weeks of hardware-only debugging, ideally with a serial cable.
+    Deferred in favour of items 1–2 and 5.

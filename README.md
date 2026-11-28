@@ -48,8 +48,7 @@ PXA270, other screen and keyboard).
 | Suspend/resume | **no**: a PXA255 sleep that wakes up does not exist yet | — |
 | A hang in Settings while changing the hour quickly | seen once on the device, cause unknown | not reproduced |
 
-Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md) (in
-Russian).
+Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Getting the image
 
@@ -63,7 +62,7 @@ xz -dc zaurus_cf_public-<version>.img.xz | sudo dd of=/dev/rdiskN bs=1m
 
 Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
 Then boot it from the Sharp firmware, as described in
-[docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md) (in Russian): install `netbsd-boot` from
+[docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md): install `netbsd-boot` from
 `Documents/Install_Files` on the card, or run `insmod -f zbsdmod.o` and `./zboot` in
 the Sharp terminal. The user guide is [docs/GUIDE.en.md](docs/GUIDE.en.md).
 
