@@ -9,16 +9,51 @@ and brings up its own touch-friendly desktop with games, a file manager, a termi
 and a music player.
 
 - NetBSD 10.2 (earmv5), kernel built from source with patches for the C860's
-  keyboard, power button, battery, screen modes and sound
-- X11 desktop `pda_home`: six cards, works with the keyboard and the stylus, and
-  turns to portrait in tablet mode
-- Games: Doom (doomgeneric; the public image comes with Freedoom), NES (InfoNES,
-  writing straight into the W100's video memory), Fallout 1 (Fallout CE; you supply
-  the game data)
-- MP3/WAV player, settings (time, time zone, brightness, idle times), battery and
-  charging status, logs of every boot on the card's FAT partition
-- System updates without rewriting the card (`inbox/update/` on the FAT)
-- Built on a Mac from NetBSD's release sources, tested in QEMU (`-M spitz`)
+  keyboard, power button, battery/charging, screen modes, tablet hinge, and sound
+- X11 desktop `pda_home`: six cards, works with keyboard and stylus, and switches
+  to a 2×3 portrait layout in tablet mode
+- Games: Doom (`doomgeneric`; Freedoom in the public image), NES (`InfoNES` +
+  `nes-accurate` fallback), Fallout 1 (`Fallout CE`; you supply the game data)
+- Streaming MP3/WAV player, Settings, battery/charging monitor, per-boot logs on FAT
+- System updates (`inbox/update/`) and game import (`inbox/`) without rewriting the card
+- Built on macOS from NetBSD release sources, verified in QEMU (`-M spitz`)
+
+## What's Implemented
+
+- **Kernel & Hardware (`ZAURUS_C860`):**
+  - Safe booting from Sharp Linux 2.4 via patched `zbsdmod.o` + `zboot` (no NAND reflashing).
+  - `w100lcd` driver (640×480 16-bit + hardware 320×240 `W100IO_QVGA` mode) and kernel panic
+    output rendered over X (`DDB_ONPANIC`).
+  - `zkbd` C860 matrix, Fn+1/Fn+2 volume, Fn+3/Fn+4 brightness, power button (short press
+    toggles screen, 1 s hold powers off via `powerd`), and hinge sensors (`hw.zkbd.position`
+    for tablet mode and lid-close screen off).
+  - `zapm` battery ADC (MAX1111), A/C charging control with temperature/voltage checks,
+    critical-battery auto-shutdown, and `zaurus_c860_poweroff()` via the Sharp boot loader.
+  - `zaudio` (WM8731) 44.1 kHz audio with `pxa2x0_dmac_abort_xfer` fix.
+- **Desktop, Apps & Power Saving:**
+  - `pda_home` (X11/wsfb + `ctwm`) with 6 cards: Games (`pda_games` with `.game` descriptors,
+    favourites and recent list), Music (`pda_player` streaming MP3/WAV), Terminal, Files
+    (`nnn` 4.9), Settings (`pda_settings` for clock, time zone, brightness, idle timeouts),
+    and Status (battery, charging, volume, brightness).
+  - `pda_idle` daemon for backlight dimming/off and idle auto-shutdown.
+- **Games & Graphics Performance:**
+  - Direct W100 framebuffer output for SDL 1.2 and SDL 2 (`SDL_zaurusfb.c`), writing only
+    changed 32-bit words.
+  - **NES:** `InfoNES` with direct W100 line-diff output, `/dev/audio` pacing, PAL 50 Hz
+    support, mapper 90 fix, and save states; automatic fallback to `nes-accurate` for
+    unsupported mappers.
+  - **Doom:** `doomgeneric` at native 320×200 with direct W100 output (`DOOM_SCALE=full`)
+    and 8-channel DMX sound effects.
+  - **Fallout 1 (`Fallout CE`):** unlocked `.dat` byte reads (84 s → 14 s CPU), MVE
+    `getOffset()` fix, integer audio mixer, 16-bit surface blitter with 32×8 cycle-colour
+    tiles and time-based fades, plus stylus touch mode (`Menu` = right click).
+- **Storage, Fast Boot & Updates:**
+  - Dual-partition CF layout: 64 MB FAT16 (`ZAURUS`) + NetBSD FFSv2 with WAPBL journaling,
+    first-boot auto-resize to the full card, and 128 MB `/swap`.
+  - Fast boot (~26 s from kernel to desktop on C860): trimmed `rc.d` (30 scripts + stubs),
+    `pdalogin`, `xkbcomp_cache`, and `libGLst.so` stub.
+  - Per-boot diagnostics on FAT (`logs/NNNN-date/`), atomic updates via `inbox/update/`
+    (with 5 backups and `inbox/rollback`), and game/save import via `inbox/`.
 
 ## Screenshots
 
@@ -61,10 +96,24 @@ xz -dc zaurus_cf_public-<version>.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ```
 
 Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
-Then boot it from the Sharp firmware, as described in
-[docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md): install `netbsd-boot` from
-`Documents/Install_Files` on the card, or run `insmod -f zbsdmod.o` and `./zboot` in
-the Sharp terminal. The user guide is [docs/GUIDE.en.md](docs/GUIDE.en.md).
+
+### Booting from Stock Sharp Linux
+1. **Without a terminal (recommended):** in Sharp Settings → Add/Remove Software, install
+   `netbsd-boot_1.1_arm.ipk` from `Documents/Install_Files` on the CF card, then tap the
+   **NetBSD** icon in Applications (or install `netbsd-autoboot_1.1_arm.ipk` to boot
+   NetBSD automatically whenever the card is inserted).
+2. **From the Sharp terminal:**
+   ```bash
+   su
+   cd /mnt/cf
+   insmod -f zbsdmod.o
+   ./zboot
+   ```
+   *(If `/mnt/cf` is mounted `noexec`, copy `zboot` and `zbsdmod.o` to `/tmp` and run from there.)*
+
+On the **first boot**, NetBSD expands to the full CF card and powers off; power on again
+to enable the FFS WAPBL journal. Full details and checklist: [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md).
+User guide: [docs/GUIDE.en.md](docs/GUIDE.en.md).
 
 Your own game data goes into `inbox/` on the card's FAT partition, readable on any
 computer: `doom1.wad`, `*.nes`, Fallout's `master.dat`, `critter.dat` and `data/` in
