@@ -1,0 +1,149 @@
+--- a/src/audio_engine.cc
++++ b/src/audio_engine.cc
+@@ -23,6 +23,9 @@
+     unsigned int pos;
+     SDL_AudioStream* stream;
+     std::recursive_mutex mutex;
++#ifdef __NetBSD__
++    unsigned int frac; // zaurus_os: fraction of a source frame past pos (16.16)
++#endif
+ };
+ 
+ extern bool GNW95_isActive;
+@@ -42,15 +45,102 @@
+ static bool soundBufferIsValid(int soundBufferIndex)
+ {
+     return soundBufferIndex >= 0 && soundBufferIndex < AUDIO_ENGINE_SOUND_BUFFERS;
++}
++
++#ifdef __NetBSD__
++// zaurus_os: mixing in integers. The engine passed every sound to SDL one
++// source frame at a time (SDL_AudioStreamPut and Get per frame, with SDL's
++// conversions in floating point): on the SL-C860, whose CPU has no FPU, the
++// sound thread took most of the CPU (the game crawled, the sound broke up).
++// Here each playing buffer is added straight into the 16-bit output with its
++// volume, its rate converted by stepping through it in 16.16 fixed point.
++static inline Sint16 mixClamp(int value)
++{
++    return value > 32767 ? 32767 : (value < -32768 ? -32768 : value);
++}
++
++static void mixSoundBuffer(AudioEngineSoundBuffer* soundBuffer, Sint16* out, int frames)
++{
++    int bytesPerSample = soundBuffer->bitsPerSample / 8;
++    int channels = soundBuffer->channels;
++    unsigned int frameSize = bytesPerSample * channels;
++    unsigned int frameCount = soundBuffer->size / frameSize;
++    unsigned int step = ((unsigned int)soundBuffer->rate << 16) / (unsigned int)gAudioEngineSpec.freq;
++    unsigned int frame = soundBuffer->pos / frameSize;
++    unsigned int frac = soundBuffer->frac;
++    int volume = soundBuffer->volume;
++    const unsigned char* data = (const unsigned char*)soundBuffer->data;
++    bool stereoOut = gAudioEngineSpec.channels == 2;
++
++    if (frameCount == 0) {
++        soundBuffer->playing = false;
++        return;
++    }
++
++    for (int index = 0; index < frames; index++) {
++        if (frame >= frameCount) {
++            if (soundBuffer->looping) {
++                frame %= frameCount;
++            } else {
++                soundBuffer->playing = false;
++                break;
++            }
++        }
++
++        const unsigned char* p = data + frame * frameSize;
++        int left;
++        int right;
++        if (bytesPerSample == 2) {
++            left = ((const Sint16*)p)[0];
++            right = channels == 2 ? ((const Sint16*)p)[1] : left;
++        } else {
++            left = (Sint8)p[0] << 8;
++            right = channels == 2 ? (Sint8)p[1] << 8 : left;
++        }
++
++        left = left * volume / SDL_MIX_MAXVOLUME;
++        right = right * volume / SDL_MIX_MAXVOLUME;
++        if (stereoOut) {
++            out[0] = mixClamp(out[0] + left);
++            out[1] = mixClamp(out[1] + right);
++            out += 2;
++        } else {
++            out[0] = mixClamp(out[0] + (left + right) / 2);
++            out += 1;
++        }
++
++        frac += step;
++        frame += frac >> 16;
++        frac &= 0xFFFF;
++    }
++
++    soundBuffer->pos = frame * frameSize;
++    soundBuffer->frac = frac;
+ }
++#endif
+ 
+ static void audioEngineMixin(void* userData, Uint8* stream, int length)
+ {
+     memset(stream, gAudioEngineSpec.silence, length);
+ 
+     if (!GNW95_isActive) {
++        return;
++    }
++
++#ifdef __NetBSD__
++    if (gAudioEngineSpec.format == AUDIO_S16SYS) {
++        int frames = length / (2 * gAudioEngineSpec.channels);
++        for (int index = 0; index < AUDIO_ENGINE_SOUND_BUFFERS; index++) {
++            AudioEngineSoundBuffer* soundBuffer = &(gAudioEngineSoundBuffers[index]);
++            std::lock_guard<std::recursive_mutex> lock(soundBuffer->mutex);
++
++            if (soundBuffer->active && soundBuffer->playing) {
++                mixSoundBuffer(soundBuffer, (Sint16*)stream, frames);
++            }
++        }
+         return;
+     }
++#endif
+ 
+     for (int index = 0; index < AUDIO_ENGINE_SOUND_BUFFERS; index++) {
+         AudioEngineSoundBuffer* soundBuffer = &(gAudioEngineSoundBuffers[index]);
+@@ -103,7 +193,13 @@
+     desiredSpec.freq = 22050;
+     desiredSpec.format = AUDIO_S16;
+     desiredSpec.channels = 2;
++#ifdef __NetBSD__
++    // zaurus_os: ~190 ms instead of ~46: the SL-C860's CPU is often busy for
++    // longer than that with a frame, and the sound broke up
++    desiredSpec.samples = 4096;
++#else
+     desiredSpec.samples = 1024;
++#endif
+     desiredSpec.callback = audioEngineMixin;
+ 
+     gAudioEngineDeviceId = SDL_OpenAudioDevice(NULL, 0, &desiredSpec, &gAudioEngineSpec, SDL_AUDIO_ALLOW_ANY_CHANGE);
+@@ -162,6 +258,9 @@
+             soundBuffer->playing = false;
+             soundBuffer->looping = false;
+             soundBuffer->pos = 0;
++#ifdef __NetBSD__
++            soundBuffer->frac = 0;
++#endif
+             soundBuffer->data = malloc(size);
+             soundBuffer->stream = SDL_NewAudioStream(bitsPerSample == 16 ? AUDIO_S16 : AUDIO_S8, channels, rate, gAudioEngineSpec.format, gAudioEngineSpec.channels, gAudioEngineSpec.freq);
+             return index;
+@@ -367,6 +466,9 @@
+     }
+ 
+     soundBuffer->pos = pos % soundBuffer->size;
++#ifdef __NetBSD__
++    soundBuffer->frac = 0;
++#endif
+ 
+     return true;
+ }

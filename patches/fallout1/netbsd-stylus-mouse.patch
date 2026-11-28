@@ -1,0 +1,147 @@
+--- a/src/plib/gnw/dxinput.cc
++++ b/src/plib/gnw/dxinput.cc
+@@ -1,5 +1,12 @@
+ #include "plib/gnw/dxinput.h"
+ 
++#ifdef __NetBSD__
++#include <stdio.h>
++#include <stdlib.h>
++
++#include "plib/gnw/mouse.h"
++#endif
++
+ namespace fallout {
+ 
+ static bool dxinput_mouse_init();
+@@ -10,6 +17,69 @@
+ static int gMouseWheelDeltaX = 0;
+ static int gMouseWheelDeltaY = 0;
+ 
++#ifdef __NetBSD__
++// zaurus_os: the SL-C860's stylus is a touch screen. The cursor goes where it
++// touches (SDL's relative mode made it a touch pad); a press is kept until it
++// has been read, as a short tap often ends before the game's next frame (but
++// not longer than half a second: the cursor may be hidden meanwhile, during a
++// movie, and a stale click would land in the next screen); and as a stylus
++// has no right button, the Menu key below the screen (F5 in X) is the right
++// button, which switches between the walking and the action cursor.
++static Uint32 gLatchedButtons = 0;
++static Uint32 gLatchedTime = 0;
++static bool gLatchedAtPosition = false;
++static int gLatchedX = 0;
++static int gLatchedY = 0;
++static bool gMenuKeyDown = false;
++static bool gInputLog = false; // FALLOUT_INPUT_LOG=1: keys and taps on stderr
++
++static int SDLCALL stylusEventFilter(void* userdata, SDL_Event* event)
++{
++    if (gInputLog) {
++        switch (event->type) {
++        case SDL_KEYDOWN:
++        case SDL_KEYUP:
++            fprintf(stderr, "%u key %s scancode %d\n", SDL_GetTicks(),
++                event->type == SDL_KEYDOWN ? "down" : "up", event->key.keysym.scancode);
++            break;
++        case SDL_MOUSEBUTTONDOWN:
++        case SDL_MOUSEBUTTONUP:
++            fprintf(stderr, "%u button %d %s at %d,%d\n", SDL_GetTicks(), event->button.button,
++                event->type == SDL_MOUSEBUTTONDOWN ? "down" : "up", event->button.x, event->button.y);
++            break;
++        case SDL_WINDOWEVENT:
++            if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED || event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
++                fprintf(stderr, "%u focus %s\n", SDL_GetTicks(),
++                    event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED ? "gained" : "lost");
++            }
++            break;
++        }
++    }
++
++    switch (event->type) {
++    case SDL_MOUSEBUTTONDOWN:
++        gLatchedButtons |= SDL_BUTTON(event->button.button);
++        gLatchedTime = SDL_GetTicks();
++        gLatchedAtPosition = true;
++        gLatchedX = event->button.x;
++        gLatchedY = event->button.y;
++        break;
++    case SDL_KEYDOWN:
++    case SDL_KEYUP:
++        if (event->key.keysym.scancode == SDL_SCANCODE_F5) {
++            gMenuKeyDown = event->type == SDL_KEYDOWN;
++            if (gMenuKeyDown && !event->key.repeat) {
++                gLatchedButtons |= SDL_BUTTON(SDL_BUTTON_RIGHT);
++                gLatchedTime = SDL_GetTicks();
++            }
++            return 0; // the right button, not a key for the game
++        }
++        break;
++    }
++    return 1;
++}
++#endif
++
+ // 0x4E0400
+ bool dxinput_init()
+ {
+@@ -63,7 +133,32 @@
+     // update mouse position manually.
+     SDL_PumpEvents();
+ 
++#ifdef __NetBSD__
++    int x;
++    int y;
++    Uint32 buttons = SDL_GetMouseState(&x, &y);
++    if (gLatchedButtons != 0 && SDL_GetTicks() - gLatchedTime < 500) {
++        buttons |= gLatchedButtons;
++        if (gLatchedAtPosition) {
++            x = gLatchedX;
++            y = gLatchedY;
++        }
++    }
++    gLatchedButtons = 0;
++    gLatchedAtPosition = false;
++    if (gMenuKeyDown) {
++        buttons |= SDL_BUTTON(SDL_BUTTON_RIGHT);
++    }
++
++    // the move that puts the cursor's hot spot where the stylus is
++    int cursorX;
++    int cursorY;
++    mouse_get_position(&cursorX, &cursorY);
++    mouseState->x = x - cursorX;
++    mouseState->y = y - cursorY;
++#else
+     Uint32 buttons = SDL_GetRelativeMouseState(&(mouseState->x), &(mouseState->y));
++#endif
+     mouseState->buttons[0] = (buttons & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
+     mouseState->buttons[1] = (buttons & SDL_BUTTON(SDL_BUTTON_RIGHT)) != 0;
+     mouseState->wheelX = gMouseWheelDeltaX;
+@@ -103,7 +198,14 @@
+ // 0x4E070C
+ bool dxinput_mouse_init()
+ {
++#ifdef __NetBSD__
++    const char* inputLog = getenv("FALLOUT_INPUT_LOG");
++    gInputLog = inputLog != NULL && inputLog[0] == '1';
++    SDL_SetEventFilter(stylusEventFilter, NULL);
++    return true;
++#else
+     return SDL_SetRelativeMouseMode(SDL_TRUE) == 0;
++#endif
+ }
+ 
+ // 0x4E078C
+--- a/src/plib/gnw/mouse.cc
++++ b/src/plib/gnw/mouse.cc
+@@ -497,9 +497,11 @@
+         y = 0;
+     }
+ 
++#ifndef __NetBSD__ // zaurus_os: the stylus' moves are not scaled, they end where it touches
+     // Adjust for mouse senstivity.
+     x = (int)(x * mouse_sensitivity);
+     y = (int)(y * mouse_sensitivity);
++#endif
+ 
+     if (vcr_state == VCR_STATE_PLAYING) {
+         if (((vcr_terminate_flags & VCR_TERMINATE_ON_MOUSE_PRESS) != 0 && buttons != 0)

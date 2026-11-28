@@ -1,0 +1,71 @@
+--- a/src/movie_lib.cc
++++ b/src/movie_lib.cc
+@@ -12,6 +12,8 @@
+ #include "audio_engine.h"
+ #include "platform_compat.h"
+ 
++#include <SDL.h>
++
+ namespace fallout {
+ 
+ typedef struct STRUCT_6B3690 {
+@@ -72,6 +74,7 @@
+ static void _MVE_sndReset();
+ static void _MVE_sndSync();
+ static int _syncWaitLevel(int a1);
++static void movieSyncSleep(int a1);
+ static void _CallsSndBuff_Loc(unsigned char* a1, int a2);
+ static int _MVE_sndAdd(unsigned char* dest, unsigned char** src_ptr, int a3, int a4, int a5);
+ static void _MVE_sndResume();
+@@ -799,8 +802,7 @@
+     if (_sync_active) {
+         if (((_sync_time + 1000 * compat_timeGetTime()) & 0x80000000) != 0) {
+             result = 1;
+-            while (((_sync_time + 1000 * compat_timeGetTime()) & 0x80000000) != 0)
+-                ;
++            movieSyncSleep(0);
+         }
+         _sync_time += _sync_wait_quanta;
+     }
+@@ -1156,8 +1158,7 @@
+ static void _MVE_syncSync()
+ {
+     if (_sync_active) {
+-        while (((_sync_time + 1000 * compat_timeGetTime()) & 0x80000000) != 0) {
+-        }
++        movieSyncSleep(0);
+     }
+ }
+ 
+@@ -1321,13 +1322,28 @@
+     }
+ 
+     v2 = _sync_time + a1;
+-    do {
+-        result = v2 + 1000 * compat_timeGetTime();
+-    } while (result < 0);
++    movieSyncSleep(a1);
++    result = v2 + 1000 * compat_timeGetTime();
+ 
+     _sync_time += _sync_wait_quanta;
+ 
+     return result;
++}
++
++// zaurus_os: sleeps until the movie clock (_sync_time + a1, microseconds,
++// negative before the time) reaches the time of the frame; the wait loops
++// spun on the clock, a system call each time on NetBSD/arm, and took the CPU
++// that the sound and the screen needed (less than 1 ms early is near enough)
++static void movieSyncSleep(int a1)
++{
++    for (;;) {
++        int left = -(_sync_time + a1 + 1000 * (int)compat_timeGetTime());
++        if (left < 1000) {
++            break;
++        }
++
++        SDL_Delay(left / 1000);
++    }
+ }
+ 
+ // 0x4F5A00

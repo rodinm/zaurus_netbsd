@@ -1,0 +1,203 @@
+--- a/src/plib/assoc/assoc.cc
++++ b/src/plib/assoc/assoc.cc
+@@ -1,5 +1,12 @@
+ #include "plib/assoc/assoc.h"
+ 
++// zaurus_os: no stdio lock per byte, see db_getc in plib/db/db.cc
++#if defined(_WIN32)
++#define assoc_getc fgetc
++#else
++#define assoc_getc getc_unlocked
++#endif
++
+ #include <assert.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -335,28 +342,28 @@
+     int c;
+     int temp;
+ 
+-    c = fgetc(fp);
++    c = assoc_getc(fp);
+     if (c == -1) {
+         return -1;
+     }
+ 
+     temp = (c & 0xFF);
+ 
+-    c = fgetc(fp);
++    c = assoc_getc(fp);
+     if (c == -1) {
+         return -1;
+     }
+ 
+     temp = (temp << 8) | (c & 0xFF);
+ 
+-    c = fgetc(fp);
++    c = assoc_getc(fp);
+     if (c == -1) {
+         return -1;
+     }
+ 
+     temp = (temp << 8) | (c & 0xFF);
+ 
+-    c = fgetc(fp);
++    c = assoc_getc(fp);
+     if (c == -1) {
+         return -1;
+     }
+@@ -441,7 +448,7 @@
+ 
+     for (int index = 0; index < a->size; index++) {
+         assoc_pair* entry = &(a->list[index]);
+-        int keyLength = fgetc(fp);
++        int keyLength = assoc_getc(fp);
+         if (keyLength == -1) {
+             return -1;
+         }
+--- a/src/plib/db/db.cc
++++ b/src/plib/db/db.cc
+@@ -20,6 +20,19 @@
+ namespace fallout {
+ 
+ #define DB_DATABASE_LIST_CAPACITY 10
++
++// zaurus_os: the data is read byte by byte (db_fgetc for every integer and
++// pixel of art, protos, maps, messages); with SDL's threads each stdio call
++// locks the FILE (a mutex and the cancel state), which took most of the CPU
++// time on the SL-C860 (ARMv5: no atomic instructions). Files are read
++// without stdio locks (one thread at a time anyway), and stored files in a
++// .dat through a window of the .dat instead of fseek, fgetc, ftell per byte.
++#if defined(_WIN32)
++#define db_getc fgetc
++#else
++#define db_getc getc_unlocked
++#endif
++#define DB_WINDOW_SIZE 4096
+ #define DB_DATABASE_FILE_LIST_CAPACITY 32
+ #define DB_HASH_TABLE_SIZE 4095
+ 
+@@ -55,6 +68,10 @@
+     int files_length;
+     DB_FILE files[DB_DATABASE_FILE_LIST_CAPACITY];
+     unsigned char* hash_table;
++    // zaurus_os: bytes of the .dat at window_offset (see db_getc)
++    int window_offset;
++    int window_length;
++    unsigned char window[DB_WINDOW_SIZE];
+ } DB_DATABASE;
+ 
+ typedef struct DB_FIND_DATA {
+@@ -103,6 +120,7 @@
+ static void db_default_free(void* ptr);
+ static void db_preload_buffer(DB_FILE* stream);
+ static int fread_short(FILE* stream, unsigned short* s);
++static int db_window_byte(DB_DATABASE* database, int offset);
+ 
+ static inline bool fileFindIsDirectory(DB_FIND_DATA* find_data);
+ static inline char* fileFindGetName(DB_FIND_DATA* find_data);
+@@ -889,7 +907,7 @@
+ 
+     if (stream != NULL) {
+         if ((stream->flags & 0x4) != 0) {
+-            ch = fgetc(stream->uncompressed_file_stream);
++            ch = db_getc(stream->uncompressed_file_stream);
+         } else {
+             switch (stream->flags & 0xF0) {
+             case 16:
+@@ -910,20 +928,19 @@
+                 break;
+             case 32:
+                 if (stream->field_10 != 0) {
+-                    if (fseek(stream->database->stream, stream->field_18, SEEK_SET) == 0) {
+-                        ch = fgetc(stream->database->stream);
++                    ch = db_window_byte(stream->database, stream->field_18);
++                    if (ch != -1) {
++                        stream->field_18++;
+                         stream->field_10 -= 1;
+ 
+                         if (stream->field_10 != 0 && (stream->flags & 0x2) != 0 && ch == '\r') {
+-                            next_ch = fgetc(stream->database->stream);
++                            next_ch = db_window_byte(stream->database, stream->field_18);
+                             if (next_ch == '\n') {
++                                stream->field_18++;
+                                 stream->field_10--;
+                                 ch = '\n';
+-                            } else {
+-                                ungetc(next_ch, stream->database->stream);
+                             }
+                         }
+-                        stream->field_18 = ftell(stream->database->stream);
+                     }
+                 }
+                 break;
+@@ -1504,21 +1521,21 @@
+     int c;
+     int value;
+ 
+-    c = fgetc(stream);
++    c = db_getc(stream);
+     if (c == -1) return -1;
+     value = c;
+ 
+-    c = fgetc(stream);
++    c = db_getc(stream);
+     if (c == -1) return -1;
+     value <<= 8;
+     value |= c;
+ 
+-    c = fgetc(stream);
++    c = db_getc(stream);
+     if (c == -1) return -1;
+     value <<= 8;
+     value |= c;
+ 
+-    c = fgetc(stream);
++    c = db_getc(stream);
+     if (c == -1) return -1;
+     value <<= 8;
+     value |= c;
+@@ -2723,12 +2740,12 @@
+     int high;
+     int low;
+ 
+-    high = fgetc(stream);
++    high = db_getc(stream);
+     if (high == -1) {
+         return -1;
+     }
+ 
+-    low = fgetc(stream);
++    low = db_getc(stream);
+     if (low == -1) {
+         return -1;
+     }
+@@ -2736,6 +2753,28 @@
+     *s = (low & 0xFF) | (high << 8);
+ 
+     return 0;
++}
++
++// zaurus_os: the byte of the .dat at offset, read with the 4 KB around it
++// (the .dat does not change; other readers seek the stream themselves)
++static int db_window_byte(DB_DATABASE* database, int offset)
++{
++    if (offset < database->window_offset || offset >= database->window_offset + database->window_length) {
++        database->window_length = 0;
++        if (fseek(database->stream, offset, SEEK_SET) != 0) {
++            return -1;
++        }
++
++        size_t length = fread(database->window, 1, DB_WINDOW_SIZE, database->stream);
++        if (length == 0) {
++            return -1;
++        }
++
++        database->window_offset = offset;
++        database->window_length = (int)length;
++    }
++
++    return database->window[offset - database->window_offset];
+ }
+ 
+ static inline bool fileFindIsDirectory(DB_FIND_DATA* findData)

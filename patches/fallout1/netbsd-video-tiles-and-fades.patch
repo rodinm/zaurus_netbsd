@@ -1,0 +1,511 @@
+--- a/src/plib/color/color.cc
++++ b/src/plib/color/color.cc
+@@ -207,6 +207,40 @@
+ // 0x4BFEE0
+ void fadeSystemPalette(unsigned char* oldPalette, unsigned char* newPalette, int steps)
+ {
++#ifdef __NetBSD__
++    // zaurus_os: a fade of n steps is meant to take n frames at 60 a second
++    // (palette_init measures a fade to make that 700 ms), but it measures one
++    // with a palette that does not change, which draws nothing. On the SL-C860
++    // a step that changes the colours draws the whole screen again in 16 bits
++    // (~0.1 s), and a fade took 4 s, a change of maps 8. Each step now shows
++    // the colours for the time the fade has reached: as long a fade, fewer steps.
++    unsigned int duration = steps * 1000 / 60;
++    unsigned int fadeStart = SDL_GetTicks();
++    for (int step = 0;; step++) {
++        unsigned int elapsed = SDL_GetTicks() - fadeStart;
++        if (elapsed >= duration) {
++            break;
++        }
++
++        sharedFpsLimiter.mark();
++
++        unsigned char palette[768];
++
++        for (int index = 0; index < 768; index++) {
++            palette[index] = oldPalette[index] - (oldPalette[index] - newPalette[index]) * (int)elapsed / (int)duration;
++        }
++
++        if (colorFadeBkFuncP != NULL) {
++            if (step % 128 == 0) {
++                colorFadeBkFuncP();
++            }
++        }
++
++        setSystemPalette(palette);
++        renderPresent();
++        sharedFpsLimiter.throttle();
++    }
++#else
+     for (int step = 0; step < steps; step++) {
+         sharedFpsLimiter.mark();
+ 
+@@ -226,6 +260,7 @@
+         renderPresent();
+         sharedFpsLimiter.throttle();
+     }
++#endif
+ 
+     sharedFpsLimiter.mark();
+     setSystemPalette(newPalette);
+--- a/src/plib/gnw/input.cc
++++ b/src/plib/gnw/input.cc
+@@ -658,6 +658,16 @@
+ {
+     unsigned int start = SDL_GetTicks();
+     unsigned int diff;
++#ifdef __NetBSD__
++    // zaurus_os: asking the time in a loop is a system call each time, 40000
++    // a second on the SL-C860 (the counters of the interface bar at the start
++    // of a fight) while the sound and X wait for the CPU. Sleep while more
++    // than a tick of the kernel's clock (10 ms) is left, a sleep can end that
++    // much late; look at the time only for the rest.
++    while ((diff = elapsed_time(start)) + 10 < ms) {
++        SDL_Delay(ms - diff - 10);
++    }
++#endif
+     do {
+         // NOTE: Uninline
+         diff = elapsed_time(start);
+--- a/src/int/movie.cc
++++ b/src/int/movie.cc
+@@ -317,9 +317,10 @@
+     SDL_BlitSurface(surface, &srcRect, gSdlSurface, &destRect);
+ #ifdef __NetBSD__
+     // zaurus_os: only the movie's part of the screen changed
+-    SDL_Rect movieRect = destRect;
+-    SDL_BlitSurface(gSdlSurface, &movieRect, gSdlTextureSurface, &destRect);
+-    renderMarkDirty(&destRect);
++    SDL_Rect shown;
++    if (screenToWindow(&destRect, &shown)) {
++        renderMarkDirty(&shown);
++    }
+ #else
+     SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
+ #endif
+--- a/src/plib/gnw/svga.cc
++++ b/src/plib/gnw/svga.cc
+@@ -1,6 +1,11 @@
+ #include "plib/gnw/svga.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
+ #include <algorithm>
++#include <vector>
+ 
+ #include "plib/gnw/gnw.h"
+ #include "plib/gnw/grbuf.h"
+@@ -31,7 +36,7 @@
+ // zaurus_os: without a renderer the game draws into the window's own surface
+ // (gSdlTextureSurface is then that surface): what changed since the last
+ // renderPresent, the whole window when the list is full
+-static SDL_Rect dirtyRects[64];
++static SDL_Rect dirtyRects[256];
+ static int dirtyCount = 0;
+ static bool dirtyAll = false;
+ 
+@@ -44,24 +49,291 @@
+     }
+ }
+ 
++// zaurus_os: the 8-bit screen goes into the window's 16-bit surface by our
++// own table of the palette in the window's format: SDL's Blit1to2 reads and
++// stores a pixel at a time, this reads four and stores two. On the way it
++// notes which tiles of the screen show colours of the colour cycles (palette
++// entries 229-255: water, fire, monitors), so that a colour cycle draws again
++// only those tiles: looking for its colours over the whole screen ten times
++// a second took 40% of the game's CPU on the SL-C860 in play on a map
++// (profile 02.11.2026). Other windows (32 bits) are left to SDL.
++#define CYCLE_FIRST_COLOR 229
++static_assert(CYCLE_FIRST_COLOR >= 128, "the test of four bytes at a time needs the top bit");
++
++typedef Uint32 __attribute__((may_alias)) AliasedUint32;
++
++static const int kTileWidth = 32;
++static const int kTileHeight = 8;
++static Uint16 windowColors[256];
++static std::vector<unsigned char> cycleTiles; // per tile, row by row: shows cycle colours
++static int tileColumns = 0;
++static int tileRows = 0;
++static bool ownBlit = false;
++
++// Converts count pixels, tells whether one of them is a cycle colour
++static inline bool convertPixels(const unsigned char* src, Uint16* dest, int count)
++{
++    Uint32 cycle = 0;
++    while (count > 0 && ((uintptr_t)src & 3) != 0) {
++        cycle |= *src >= CYCLE_FIRST_COLOR;
++        *dest++ = windowColors[*src++];
++        count--;
++    }
++
++    // A byte is a cycle colour when its top bit is set and its low seven bits
++    // carry into the top bit with 256 - CYCLE_FIRST_COLOR added. src is now
++    // aligned to four pixels, and so is dest (both pitches are multiples of 4).
++    const Uint32 carry = (256 - CYCLE_FIRST_COLOR) * 0x01010101U;
++    const AliasedUint32* fours = (const AliasedUint32*)src;
++    AliasedUint32* pairs = (AliasedUint32*)dest;
++    for (; count >= 4; count -= 4) {
++        Uint32 four = *fours++;
++        cycle |= ((four & 0x7F7F7F7FU) + carry) & four & 0x80808080U;
++        pairs[0] = windowColors[four & 0xFF] | ((Uint32)windowColors[(four >> 8) & 0xFF] << 16);
++        pairs[1] = windowColors[(four >> 16) & 0xFF] | ((Uint32)windowColors[four >> 24] << 16);
++        pairs += 2;
++    }
++
++    src = (const unsigned char*)fours;
++    dest = (Uint16*)pairs;
++    while (count-- > 0) {
++        cycle |= *src >= CYCLE_FIRST_COLOR;
++        *dest++ = windowColors[*src++];
++    }
++
++    return cycle != 0;
++}
++
++// Shows rect of the 8-bit screen (all of it when NULL) in the window;
++// shown: the part that was on the screen
++bool screenToWindow(const SDL_Rect* rect, SDL_Rect* shown)
++{
++    SDL_Rect screen = { 0, 0, gSdlSurface->w, gSdlSurface->h };
++    SDL_Rect area = screen;
++    if (rect != NULL && !SDL_IntersectRect(rect, &screen, &area)) {
++        return false;
++    }
++
++    if (shown != NULL) {
++        *shown = area;
++    }
++
++    if (!ownBlit) {
++        SDL_Rect destRect = area;
++        SDL_BlitSurface(gSdlSurface, &area, gSdlTextureSurface, &destRect);
++        return true;
++    }
++
++    int width = gSdlSurface->w;
++    int height = gSdlSurface->h;
++    int right = area.x + area.w;
++    int bottom = area.y + area.h;
++    for (int top = area.y; top < bottom;) {
++        int tileRow = top / kTileHeight;
++        int tileTop = tileRow * kTileHeight;
++        int tileBottom = std::min(tileTop + kTileHeight, height);
++        int rowsEnd = std::min(tileBottom, bottom);
++        bool wholeRows = top == tileTop && rowsEnd == tileBottom;
++
++        for (int column = area.x / kTileWidth; column * kTileWidth < right; column++) {
++            int tileLeft = column * kTileWidth;
++            int tileRight = std::min(tileLeft + kTileWidth, width);
++            int left = std::max(area.x, tileLeft);
++            int end = std::min(right, tileRight);
++            bool cycle = false;
++            for (int y = top; y < rowsEnd; y++) {
++                const unsigned char* src = (const unsigned char*)gSdlSurface->pixels + y * gSdlSurface->pitch + left;
++                Uint16* dest = (Uint16*)((unsigned char*)gSdlTextureSurface->pixels + y * gSdlTextureSurface->pitch) + left;
++                cycle |= convertPixels(src, dest, end - left);
++            }
++
++            // a tile drawn only in part may still show cycle colours elsewhere
++            unsigned char& flag = cycleTiles[tileRow * tileColumns + column];
++            if (wholeRows && left == tileLeft && end == tileRight) {
++                flag = cycle;
++            } else {
++                flag |= cycle;
++            }
++        }
++        top = rowsEnd;
++    }
++
++    return true;
++}
++
++// zaurus_os: FALLOUT_VIDEO_CHECK=1 (tests in QEMU): at each renderPresent the
++// window is compared with SDL's own conversion of the screen, and every pixel
++// of a cycle colour has to be in a marked tile; problems go to stderr
++static int videoCheck = -1;
++static SDL_Surface* videoCheckSurface = NULL;
++static unsigned int videoCheckPresents = 0;
++static unsigned int videoCheckProblems = 0;
++
++static void checkVideo()
++{
++    if (videoCheck < 0) {
++        const char* value = getenv("FALLOUT_VIDEO_CHECK");
++        videoCheck = value != NULL && value[0] == '1';
++    }
++
++    if (!videoCheck || !ownBlit) {
++        return;
++    }
++
++    SDL_Surface* window = gSdlTextureSurface;
++    if (videoCheckSurface == NULL) {
++        videoCheckSurface = SDL_CreateRGBSurfaceWithFormat(0, window->w, window->h, window->format->BitsPerPixel, window->format->format);
++        if (videoCheckSurface == NULL) {
++            videoCheck = 0;
++            return;
++        }
++    }
++    SDL_BlitSurface(gSdlSurface, NULL, videoCheckSurface, NULL);
++
++    int differentRows = 0;
++    int firstX = 0;
++    int firstY = 0;
++    int unmarked = 0;
++    for (int y = 0; y < window->h; y++) {
++        const Uint16* shownRow = (const Uint16*)((const unsigned char*)window->pixels + y * window->pitch);
++        const Uint16* sdlRow = (const Uint16*)((const unsigned char*)videoCheckSurface->pixels + y * videoCheckSurface->pitch);
++        if (memcmp(shownRow, sdlRow, window->w * 2) != 0) {
++            if (differentRows++ == 0) {
++                firstY = y;
++                while (shownRow[firstX] == sdlRow[firstX]) {
++                    firstX++;
++                }
++            }
++        }
++
++        const unsigned char* screenRow = (const unsigned char*)gSdlSurface->pixels + y * gSdlSurface->pitch;
++        const unsigned char* flags = &(cycleTiles[(y / kTileHeight) * tileColumns]);
++        for (int x = 0; x < gSdlSurface->w; x++) {
++            if (screenRow[x] >= CYCLE_FIRST_COLOR && !flags[x / kTileWidth]) {
++                unmarked++;
++            }
++        }
++    }
++
++    videoCheckPresents++;
++    if (differentRows != 0 || unmarked != 0) {
++        if (++videoCheckProblems <= 20) {
++            fprintf(stderr, "video check: present %u: %d rows differ from SDL's conversion (first at %d,%d), %d cycle colour pixels in unmarked tiles\n",
++                videoCheckPresents, differentRows, firstX, firstY, unmarked);
++        }
++    }
++    if (videoCheckPresents % 200 == 0) {
++        int marked = 0;
++        for (unsigned char flag : cycleTiles) {
++            marked += flag;
++        }
++        fprintf(stderr, "video check: %u presents, %u with problems; %d tiles show cycle colours now\n",
++            videoCheckPresents, videoCheckProblems, marked);
++    }
++}
++
++// After a new window surface or screen: our table for a 16-bit window, the
++// cycle tiles from a conversion of the whole screen
++static void screenToWindowReset()
++{
++    ownBlit = false;
++    if (gSdlSurface == NULL || gSdlTextureSurface == NULL) {
++        return;
++    }
++
++    SDL_Surface* window = gSdlTextureSurface;
++    if (SDL_BYTEORDER == SDL_LIL_ENDIAN
++        && gSdlRenderer == NULL
++        && window->format->BytesPerPixel == 2
++        && window->w == gSdlSurface->w
++        && window->h == gSdlSurface->h
++        && ((uintptr_t)window->pixels & 3) == 0
++        && (window->pitch & 3) == 0
++        && ((uintptr_t)gSdlSurface->pixels & 3) == 0
++        && (gSdlSurface->pitch & 3) == 0) {
++        const SDL_Color* colors = gSdlSurface->format->palette->colors;
++        for (int index = 0; index < 256; index++) {
++            windowColors[index] = (Uint16)SDL_MapRGB(window->format, colors[index].r, colors[index].g, colors[index].b);
++        }
++        tileColumns = (gSdlSurface->w + kTileWidth - 1) / kTileWidth;
++        tileRows = (gSdlSurface->h + kTileHeight - 1) / kTileHeight;
++        cycleTiles.assign(tileColumns * tileRows, 0);
++        ownBlit = true;
++    }
++
++    screenToWindow(NULL, NULL);
++    renderMarkDirty(NULL);
++}
++
++// Draws again the tiles that show cycle colours: per row of tiles from the
++// first such tile to the last, rows joined while that adds little
++static void showCycleTiles()
++{
++    SDL_Rect pending = { 0, 0, 0, 0 };
++    for (int row = 0; row <= tileRows; row++) {
++        SDL_Rect band = { 0, 0, 0, 0 };
++        if (row < tileRows) {
++            const unsigned char* flags = &(cycleTiles[row * tileColumns]);
++            int first = 0;
++            while (first < tileColumns && !flags[first]) {
++                first++;
++            }
++            if (first < tileColumns) {
++                int last = tileColumns - 1;
++                while (!flags[last]) {
++                    last--;
++                }
++                band.x = first * kTileWidth;
++                band.y = row * kTileHeight;
++                band.w = std::min((last + 1) * kTileWidth, gSdlSurface->w) - band.x;
++                band.h = std::min(kTileHeight, gSdlSurface->h - band.y);
++            }
++        }
++
++        if (pending.w != 0) {
++            if (band.w != 0) {
++                int left = std::min(pending.x, band.x);
++                int right = std::max(pending.x + pending.w, band.x + band.w);
++                if (right - left <= std::max(pending.w, band.w) + 2 * kTileWidth) {
++                    pending.x = left;
++                    pending.w = right - left;
++                    pending.h += band.h;
++                    continue;
++                }
++            }
++
++            SDL_Rect shown;
++            if (screenToWindow(&pending, &shown)) {
++                renderMarkDirty(&shown);
++            }
++        }
++        pending = band;
++    }
++}
++
+ // zaurus_os: on an 8-bit screen a palette change cost nothing, in 16 bits
+ // every pixel of a changed colour has to be converted and written again.
+ // Fallout cycles 27 colours (water, fire, monitors) up to 30 times a second,
+ // and converting and showing the whole screen for each change took three
+ // quarters of the SL-C860's CPU (SDL's Blit1to2 and the frame buffer
+-// writes, profile 28.10.2026). Only bands of the screen that show a changed
+-// colour are drawn again; a fade or a new palette (many colours) all of it.
++// writes, profile 28.10.2026). Only the tiles that show cycle colours are
++// drawn again (other changes of a few colours: the bands of the screen that
++// show them); a fade or a new palette (many colours) all of it.
+ static void showPaletteChange(const SDL_Color* colors, int start, int count)
+ {
+     SDL_Palette* palette = gSdlSurface->format->palette;
+     bool changed[256] = { false };
+     int changedCount = 0;
++    bool cyclesOnly = true;
+ 
+     for (int index = 0; index < count; index++) {
+         const SDL_Color* old = &(palette->colors[start + index]);
+         if (old->r != colors[index].r || old->g != colors[index].g || old->b != colors[index].b) {
+             changed[start + index] = true;
+             changedCount++;
++            if (start + index < CYCLE_FIRST_COLOR) {
++                cyclesOnly = false;
++            }
+         }
+     }
+ 
+@@ -70,13 +342,25 @@
+     }
+ 
+     SDL_SetPaletteColors(palette, colors, start, count);
++    if (ownBlit) {
++        for (int index = 0; index < count; index++) {
++            if (changed[start + index]) {
++                windowColors[start + index] = (Uint16)SDL_MapRGB(gSdlTextureSurface->format, colors[index].r, colors[index].g, colors[index].b);
++            }
++        }
++    }
+ 
+     if (changedCount > 64) {
+-        SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
++        screenToWindow(NULL, NULL);
+         renderMarkDirty(NULL);
+         return;
+     }
+ 
++    if (ownBlit && cyclesOnly) {
++        showCycleTiles();
++        return;
++    }
++
+     const int bandHeight = 32;
+     int width = gSdlSurface->w;
+     int height = gSdlSurface->h;
+@@ -107,9 +391,10 @@
+ 
+         if (right >= left) {
+             SDL_Rect srcRect = { left, top, right - left + 1, bottom - top };
+-            SDL_Rect destRect = srcRect;
+-            SDL_BlitSurface(gSdlSurface, &srcRect, gSdlTextureSurface, &destRect);
+-            renderMarkDirty(&destRect);
++            SDL_Rect shown;
++            if (screenToWindow(&srcRect, &shown)) {
++                renderMarkDirty(&shown);
++            }
+         }
+     }
+ }
+@@ -184,12 +469,16 @@
+     srcRect.w = srcWidth;
+     srcRect.h = srcHeight;
+ 
++#ifdef __NetBSD__
++    SDL_Rect shown;
++    if (screenToWindow(&srcRect, &shown)) {
++        renderMarkDirty(&shown);
++    }
++#else
+     SDL_Rect destRect;
+     destRect.x = destX;
+     destRect.y = destY;
+     SDL_BlitSurface(gSdlSurface, &srcRect, gSdlTextureSurface, &destRect);
+-#ifdef __NetBSD__
+-    renderMarkDirty(&destRect);
+ #endif
+ }
+ 
+@@ -264,6 +553,8 @@
+     SDL_SetPaletteColors(gSdlSurface->format->palette, colors, 0, 256);
+ 
+ #ifdef __NetBSD__
++    screenToWindowReset();
++
+     // zaurus_os: ctwm gives the keyboard to the window under the pointer, and
+     // the desktop's own windows take it: take it as our other games do
+     SDL_RaiseWindow(gSdlWindow);
+@@ -284,6 +575,12 @@
+ 
+ void svga_exit()
+ {
++#ifdef __NetBSD__
++    if (videoCheck > 0) {
++        fprintf(stderr, "video check: %u presents, %u with problems\n", videoCheckPresents, videoCheckProblems);
++    }
++#endif
++
+     destroyRenderer();
+ 
+     if (gSdlWindow != NULL) {
+@@ -317,6 +614,7 @@
+     SDL_Surface* windowSurface = SDL_GetWindowSurface(gSdlWindow);
+     if (windowSurface != NULL && windowSurface->w == width && windowSurface->h == height) {
+         gSdlTextureSurface = windowSurface;
++        screenToWindowReset();
+         dirtyAll = true;
+         return true;
+     }
+@@ -380,6 +678,7 @@
+ {
+ #ifdef __NetBSD__
+     if (gSdlRenderer == NULL) {
++        checkVideo();
+         if (dirtyAll) {
+             SDL_UpdateWindowSurface(gSdlWindow);
+         } else if (dirtyCount != 0) {
+--- a/src/plib/gnw/svga.h
++++ b/src/plib/gnw/svga.h
+@@ -31,6 +31,7 @@
+ void renderPresent();
+ #ifdef __NetBSD__
+ void renderMarkDirty(const SDL_Rect* rect);
++bool screenToWindow(const SDL_Rect* rect, SDL_Rect* shown);
+ #endif
+ 
+ } // namespace fallout

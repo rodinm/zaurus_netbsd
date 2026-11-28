@@ -1,0 +1,479 @@
+--- a/sys/arch/zaurus/stand/zbsdmod/compat_linux.h	2026-10-25 17:31:04
++++ b/sys/arch/zaurus/stand/zbsdmod/compat_linux.h	2026-10-25 17:31:04
+@@ -66,6 +66,11 @@
+ extern	void *memcpy(void *, const void *, size_t);
+ extern	void *memset(void *, int, size_t);
+ 
++/* page allocator (Linux 2.4) */
++#define	PAGE_SIZE	4096UL
++#define	GFP_KERNEL	0x1f0	/* __GFP_HIGH|__GFP_WAIT|__GFP_IO|__GFP_HIGHIO|__GFP_FS */
++extern	unsigned long __get_free_pages(unsigned int, unsigned int);
++extern	void free_pages(unsigned long, unsigned int);
+ 
+ /* procfs support */
+ struct proc_dir_entry {
+--- a/sys/arch/zaurus/stand/zbsdmod/zbsdmod.c	2026-10-25 17:31:04
++++ b/sys/arch/zaurus/stand/zbsdmod/zbsdmod.c	2026-10-25 17:31:04
+@@ -79,229 +79,271 @@
+ static int isopen;
+ static loff_t position;
+ 
+-/* Outcast local variables to avoid stack usage in elf32bsdboot(). */
+-static int cpsr;
+-static unsigned int sz;
+-static int i;
+-static vaddr_t minv, maxv, posv;
+-static vaddr_t elfv, shpv;
+-static int *addr;
+-static vaddr_t *esymp;
+-static Elf_Shdr *shp;
+-static Elf_Off off;
+-static int havesyms;
+-
+ /* The maximum size of a kernel image is restricted to 5MB. */
+ static u_int bsdimage[5242880/sizeof(u_int)];	/* XXX use kmalloc() */
+ static char bootargs[BOOTARGS_BUFSIZ];
+-static u_int datacacheclean[65536/sizeof(u_int)] __attribute__((aligned(32)));
+ 
+ /*
+- * Boot the loaded BSD kernel image, or return if an error is found.
+- * Part of this routine is borrowed from sys/lib/libsa/loadfile.c.
++ * zaurus_os: safe kernel copy.
++ *
++ * The original loader copied the kernel to its load address (physical
++ * 0xa0200000 or 0xa0400000) straight from bsdimage, with the module's own
++ * code still running. Those addresses are ordinary free memory for Linux:
++ * when the Sharp ROM is busy, pages of bsdimage, of the module's code or of
++ * the page tables in use lie there and get overwritten halfway, and the
++ * Zaurus hangs or oopses (seen on the SL-C860 with Linux 2.4.18).
++ *
++ * Now everything the last step needs lives in pages outside the kernel's
++ * destination: a copy of the image, the list of copies to do, a small
++ * position independent stub and a first-level page table that maps RAM
++ * twice, at the Linux linear address and 1:1, uncached. The stub switches
++ * to that table, continues at its physical address, does the copies, turns
++ * the MMU off and jumps to the kernel.
+  */
+-static void
+-elf32bsdboot(void)
+-{
++#define	LINUX_PAGE_OFFSET	0xc0000000UL	/* linear map of RAM in Linux */
++#define	RAM_PHYS		0xa0000000UL	/* PXA2x0 SDRAM bank 0 */
++#define	RAM_SIZE		0x04000000UL	/* 64MB on the SL-C7x0/860/3x00 */
++#define	LIN2PHYS(va)		((u_long)(va) - LINUX_PAGE_OFFSET + RAM_PHYS)
++#define	PHYS2LIN(pa)		((u_long)(pa) - RAM_PHYS + LINUX_PAGE_OFFSET)
++#define	trunc_pg(x)		((x) & ~(u_long)(PAGE_SIZE - 1))
++#define	round_pg(x)		trunc_pg((x) + PAGE_SIZE - 1)
+ 
+-#define elf	((Elf32_Ehdr *)bsdimage)
+-#define phdr	((Elf32_Phdr *)((char *)elf + elf->e_phoff))
++#define	MAXIMGPAGES	(sizeof(bsdimage) / PAGE_SIZE + 1)
++#define	MAXREJECTED	4096
+ 
+-	if (memcmp(elf->e_ident, ELFMAG, SELFMAG) != 0 ||
+-	    elf->e_ident[EI_CLASS] != ELFCLASS32)
+-		return;
++struct zcopy {			/* one step for the stub, physical addresses */
++	u_long	dst;
++	u_long	src;		/* 0: fill with zeroes */
++	u_long	len;
++};
+ 
+-	minv = (vaddr_t)~0;
+-	maxv = (vaddr_t)0;
+-	posv = (vaddr_t)0;
+-	esymp = 0;
++static u_long imgpages[MAXIMGPAGES];
++static u_int nimgpages;
++static u_long rejected[MAXREJECTED];
++static u_int rejorder[MAXREJECTED];
++static u_int nrejected;
++static u_long dst_lo, dst_hi;		/* physical range the kernel will occupy */
+ 
+-	/*
+-	 * Get min and max addresses used by the loaded kernel.
+-	 */
+-	for (i = 0; i < elf->e_phnum; i++) {
++extern char zstub_start[], zstub_end[];
+ 
+-		if (phdr[i].p_type != PT_LOAD ||
+-		    (phdr[i].p_flags & (PF_W|PF_R|PF_X)) == 0)
+-			continue;
++/*
++ * r0 = steps (physical), r1 = number of steps, r2 = kernel entry
++ * (physical), r3 = page table (physical). Entered at its Linux linear
++ * address with interrupts off and the data cache clean; never returns.
++ */
++__asm(
++"	.text\n"
++"	.align	5\n"
++"	.globl	zstub_start\n"
++"zstub_start:\n"
++"	mcr	p15, 0, r3, c2, c0, 0\n"	/* TTB: our table */
++"	mov	r3, #0\n"
++"	mcr	p15, 0, r3, c8, c7, 0\n"	/* invalidate TLBs */
++"	mrc	p15, 0, r3, c2, c0, 0\n"	/* CPWAIT */
++"	mov	r3, r3\n"
++"	sub	pc, pc, #4\n"
++"	sub	pc, pc, #0x20000000\n"	/* go on at the 1:1 (physical) address */
++"	mov	r0, r0\n"			/* skipped */
++"1:	cmp	r1, #0\n"
++"	beq	4f\n"
++"	ldmia	r0!, {r4, r5, r6}\n"
++"	cmp	r5, #0\n"
++"	beq	3f\n"
++"2:	cmp	r6, #0\n"
++"	beq	5f\n"
++"	ldrb	r7, [r5], #1\n"
++"	strb	r7, [r4], #1\n"
++"	sub	r6, r6, #1\n"
++"	b	2b\n"
++"3:	mov	r7, #0\n"
++"6:	cmp	r6, #0\n"
++"	beq	5f\n"
++"	strb	r7, [r4], #1\n"
++"	sub	r6, r6, #1\n"
++"	b	6b\n"
++"5:	sub	r1, r1, #1\n"
++"	b	1b\n"
++"4:	mov	r3, #0\n"
++"	mcr	p15, 0, r3, c7, c10, 4\n"	/* drain write buffer */
++"	mcr	p15, 0, r3, c7, c7, 0\n"	/* invalidate I+D caches, BTB */
++"	mov	r3, #0x30\n"
++"	mcr	p15, 0, r3, c1, c0, 0\n"	/* MMU and caches off */
++"	mov	r3, #0\n"
++"	mcr	p15, 0, r3, c8, c7, 0\n"	/* invalidate TLBs */
++"	mrc	p15, 0, r3, c2, c0, 0\n"	/* CPWAIT */
++"	mov	r3, r3\n"
++"	sub	pc, pc, #4\n"
++"	mov	pc, r2\n"
++"	.globl	zstub_end\n"
++"zstub_end:\n"
++);
+ 
+-#define IS_TEXT(p)	(p.p_flags & PF_X)
+-#define IS_DATA(p)	(p.p_flags & PF_W)
+-#define IS_BSS(p)	(p.p_filesz < p.p_memsz)
+-		/*
+-		 * XXX: Assume first address is lowest
+-		 */
+-		if (IS_TEXT(phdr[i]) || IS_DATA(phdr[i])) {
+-			posv = phdr[i].p_vaddr;
+-			if (minv > posv)
+-				minv = posv;
+-			posv += phdr[i].p_filesz;
+-			if (maxv < posv)
+-				maxv = posv;
++/* Pages of 2^order outside [dst_lo, dst_hi); the others are kept aside. */
++static u_long
++alloc_safe(u_int order)
++{
++	u_long va, pa;
++
++	while ((va = __get_free_pages(GFP_KERNEL, order)) != 0) {
++		pa = LIN2PHYS(va);
++		if (pa + (PAGE_SIZE << order) <= dst_lo || pa >= dst_hi)
++			return va;
++		if (nrejected == MAXREJECTED) {
++			free_pages(va, order);
++			return 0;
+ 		}
+-		if (IS_BSS(phdr[i])) {
+-			posv += phdr[i].p_memsz - phdr[i].p_filesz;
+-			if (maxv < posv)
+-				maxv = posv;
+-		}
+-		/*
+-		 * 'esym' is the first word in the .data section,
+-		 * and marks the end of the symbol table.
+-		 */
+-		if (IS_DATA(phdr[i]) && !IS_BSS(phdr[i]))
+-			esymp = (vaddr_t *)phdr[i].p_vaddr;
++		rejected[nrejected] = va;
++		rejorder[nrejected++] = order;
+ 	}
++	return 0;
++}
+ 
+-	__asm volatile ("mrs %0, cpsr" : "=r" (cpsr));
+-	cpsr |= 0xc0;  /* set FI */
+-	__asm volatile ("msr cpsr_all, %0" :: "r" (cpsr));
++static void
++free_all(u_long ops, u_int opsorder, u_long table, u_long stub)
++{
++	u_int n;
+ 
+-	/*
+-	 * Copy the boot arguments.
+-	 */
+-	sz = BOOTARGS_BUFSIZ;
+-	while (sz > 0) {
+-		sz--;
+-		((char *)minv - BOOTARGS_BUFSIZ)[sz] = bootargs[sz];
+-	}
++	for (n = 0; n < nimgpages; n++)
++		free_pages(imgpages[n], 0);
++	nimgpages = 0;
++	for (n = 0; n < nrejected; n++)
++		free_pages(rejected[n], rejorder[n]);
++	nrejected = 0;
++	if (ops)
++		free_pages(ops, opsorder);
++	if (table)
++		free_pages(table, 2);
++	if (stub)
++		free_pages(stub, 0);
++}
+ 
+-	/*
+-	 * Set up pointers to copied ELF and section headers.
+-	 */
+-#define roundup(x, y)	((((x)+((y)-1))/(y))*(y))
+-	elfv = maxv = roundup(maxv, sizeof(long));
+-	maxv += sizeof(Elf_Ehdr);
++/*
++ * Boot the loaded BSD kernel image, or return if an error is found.
++ */
++static void
++elf32bsdboot(void)
++{
++	Elf32_Ehdr *elf = (Elf32_Ehdr *)bsdimage;
++	Elf32_Phdr *phdr;
++	struct zcopy *op;
++	u_long minv, maxv, ops = 0, table = 0, stub = 0, *l1, cpsr, va;
++	u_int nops, maxops, opsorder = 0, n, k;
++	u_long off, end, chunk;
+ 
+-	sz = elf->e_shnum * sizeof(Elf_Shdr);
+-	shp = (Elf_Shdr *)((vaddr_t)elf + elf->e_shoff);
+-	shpv = maxv;
+-	maxv += roundup(sz, sizeof(long));
++	if (memcmp(elf->e_ident, ELFMAG, SELFMAG) != 0 ||
++	    elf->e_ident[EI_CLASS] != ELFCLASS32 ||
++	    elf->e_phoff + elf->e_phnum * sizeof(*phdr) > (u_long)position)
++		return;
++	phdr = (Elf32_Phdr *)((char *)elf + elf->e_phoff);
+ 
+-	/*
+-	 * Now load the symbol sections themselves.  Make sure the
+-	 * sections are aligned, and offsets are relative to the
+-	 * copied ELF header.  Don't bother with string tables if
+-	 * there are no symbol sections.
+-	 */
+-	off = roundup((sizeof(Elf_Ehdr) + sz), sizeof(long));
+-	for (havesyms = i = 0; i < elf->e_shnum; i++)
+-		if (shp[i].sh_type == SHT_SYMTAB)
+-			havesyms = 1;
+-	for (i = 0; i < elf->e_shnum; i++) {
+-		if (shp[i].sh_type == SHT_SYMTAB ||
+-		    shp[i].sh_type == SHT_STRTAB) {
+-			if (havesyms) {
+-				sz = shp[i].sh_size;
+-				while (sz > 0) {
+-					sz--;
+-					((char *)maxv)[sz] =
+-					    ((char *)elf +
+-						shp[i].sh_offset)[sz];
+-				}
+-			}
+-			maxv += roundup(shp[i].sh_size, sizeof(long));
+-			shp[i].sh_offset = off;
+-			off += roundup(shp[i].sh_size, sizeof(long));
+-		}
++	/* Where the kernel goes: its segments and the boot arguments below. */
++	minv = ~0UL;
++	maxv = 0;
++	for (k = 0; k < elf->e_phnum; k++) {
++		if (phdr[k].p_type != PT_LOAD)
++			continue;
++		if (phdr[k].p_offset + phdr[k].p_filesz > (u_long)position)
++			return;
++		if (phdr[k].p_vaddr < minv)
++			minv = phdr[k].p_vaddr;
++		if (phdr[k].p_vaddr + phdr[k].p_memsz > maxv)
++			maxv = phdr[k].p_vaddr + phdr[k].p_memsz;
+ 	}
++	if (minv < LINUX_PAGE_OFFSET + BOOTARGS_BUFSIZ ||
++	    maxv > LINUX_PAGE_OFFSET + RAM_SIZE || minv >= maxv) {
++		printk("%s: kernel outside RAM (%lx-%lx)\n", ZBOOTMOD_NAME,
++		    minv, maxv);
++		return;
++	}
++	dst_lo = trunc_pg(LIN2PHYS(minv) - BOOTARGS_BUFSIZ);
++	dst_hi = round_pg(LIN2PHYS(maxv));
+ 
+-	/*
+-	 * Copy the ELF and section headers.
+-	 */
+-	sz = sizeof(Elf_Ehdr);
+-	while (sz > 0) {
+-		sz--;
+-		((char *)elfv)[sz] = ((char *)elf)[sz];
++	/* A copy of the image in safe pages. */
++	nimgpages = 0;
++	nrejected = 0;
++	for (off = 0; off < (u_long)position; off += PAGE_SIZE) {
++		if ((va = alloc_safe(0)) == 0)
++			goto nomem;
++		imgpages[nimgpages++] = va;
++		chunk = (u_long)position - off;
++		memcpy((void *)va, (char *)bsdimage + off,
++		    chunk < PAGE_SIZE ? chunk : PAGE_SIZE);
+ 	}
+-	sz = elf->e_shnum * sizeof(Elf_Shdr);
+-	while (sz > 0) {
+-		sz--;
+-		((char *)shpv)[sz] = ((char *)shp)[sz];
+-	}
+ 
+-	/*
+-	 * Frob the copied ELF header to give information relative
+-	 * to elfv.
+-	 */
+-	((Elf_Ehdr *)elfv)->e_phoff = 0;
+-	((Elf_Ehdr *)elfv)->e_shoff = sizeof(Elf_Ehdr);
+-	((Elf_Ehdr *)elfv)->e_phentsize = 0;
+-	((Elf_Ehdr *)elfv)->e_phnum = 0;
++	/* The steps: boot arguments, then each segment page by page, then BSS. */
++	maxops = 1 + nimgpages + 2 * elf->e_phnum;
++	for (opsorder = 0; (PAGE_SIZE << opsorder) < maxops * sizeof(*op);
++	    opsorder++)
++		continue;
++	if ((ops = alloc_safe(opsorder)) == 0 || (stub = alloc_safe(0)) == 0 ||
++	    (table = alloc_safe(2)) == 0)
++		goto nomem;
+ 
+-	/*
+-	 * Tell locore.S where the symbol table ends, and arrange
+-	 * to skip esym when loading the data section.
+-	 */
+-	if (esymp != 0)
+-		*esymp = (vaddr_t)maxv;
+-	for (i = 0; esymp != 0 && i < elf->e_phnum; i++) {
+-		if (phdr[i].p_type != PT_LOAD ||
+-		    (phdr[i].p_flags & (PF_W|PF_R|PF_X)) == 0)
++	op = (struct zcopy *)ops;
++	nops = 0;
++	memcpy((char *)stub + PAGE_SIZE / 2, bootargs, BOOTARGS_BUFSIZ);
++	op[nops].dst = LIN2PHYS(minv) - BOOTARGS_BUFSIZ;
++	op[nops].src = LIN2PHYS(stub + PAGE_SIZE / 2);
++	op[nops++].len = BOOTARGS_BUFSIZ;
++	for (k = 0; k < elf->e_phnum; k++) {
++		if (phdr[k].p_type != PT_LOAD)
+ 			continue;
+-		if (phdr[i].p_vaddr == (vaddr_t)esymp) {
+-			phdr[i].p_vaddr = (vaddr_t)((char *)phdr[i].p_vaddr + sizeof(long));
+-			phdr[i].p_offset = (vaddr_t)((char *)phdr[i].p_offset + sizeof(long));
+-			phdr[i].p_filesz -= sizeof(long);
+-			break;
++		end = phdr[k].p_offset + phdr[k].p_filesz;
++		for (off = phdr[k].p_offset; off < end; off += chunk) {
++			chunk = PAGE_SIZE - (off & (PAGE_SIZE - 1));
++			if (chunk > end - off)
++				chunk = end - off;
++			op[nops].dst = LIN2PHYS(phdr[k].p_vaddr) +
++			    (off - phdr[k].p_offset);
++			op[nops].src = LIN2PHYS(imgpages[off / PAGE_SIZE]) +
++			    (off & (PAGE_SIZE - 1));
++			op[nops++].len = chunk;
+ 		}
++		if (phdr[k].p_memsz > phdr[k].p_filesz) {
++			op[nops].dst = LIN2PHYS(phdr[k].p_vaddr) +
++			    phdr[k].p_filesz;
++			op[nops].src = 0;
++			op[nops++].len = phdr[k].p_memsz - phdr[k].p_filesz;
++		}
+ 	}
+ 
+-	/*
+-	 * Load text and data.
+-	 */
+-	for (i = 0; i < elf->e_phnum; i++) {
+-		if (phdr[i].p_type != PT_LOAD ||
+-		    (phdr[i].p_flags & (PF_W|PF_R|PF_X)) == 0)
+-			continue;
+-
+-		if (IS_TEXT(phdr[i]) || IS_DATA(phdr[i])) {
+-			sz = phdr[i].p_filesz;
+-			while (sz > 0) {
+-				sz--;
+-				((char *)phdr[i].p_vaddr)[sz] =
+-				    (((char *)elf) + phdr[i].p_offset)[sz];
+-			}
+-		}
+-		if (IS_BSS(phdr[i])) {
+-			memset((void *)(phdr[i].p_vaddr + phdr[i].p_filesz), 0,
+-			    phdr[i].p_memsz - phdr[i].p_filesz);
+-		}
++	/* RAM 1:1 and at its linear address; uncached, bufferable. */
++	l1 = (u_long *)table;
++	for (n = 0; n < 4096; n++)
++		l1[n] = 0;
++	for (n = 0; n < (RAM_SIZE >> 20); n++) {
++		l1[(RAM_PHYS >> 20) + n] = (RAM_PHYS + (n << 20)) | 0xc16;
++		l1[(LINUX_PAGE_OFFSET >> 20) + n] = (RAM_PHYS + (n << 20)) | 0xc16;
+ 	}
+ 
+-	addr = (int *)(elf->e_entry);
++	memcpy((void *)stub, zstub_start, (size_t)(zstub_end - zstub_start));
++
++	printk("%s: %u steps, %u pages set aside, starting the kernel\n",
++	    ZBOOTMOD_NAME, nops, nrejected);
++
++	__asm volatile ("mrs %0, cpsr" : "=r" (cpsr));
++	cpsr |= 0xc0;  /* set FI */
++	__asm volatile ("msr cpsr_all, %0" :: "r" (cpsr));
++
++	/* Write the dirty data cache back: read 64KB of other memory. */
++	for (va = LINUX_PAGE_OFFSET; va < LINUX_PAGE_OFFSET + 65536; va += 32)
++		(void)*(volatile u_long *)va;
+ 	__asm volatile (
+-		/* Clean D-cache */
+-		"mov	r0, %1;"
+-		"mov	r1, #65536;"
+-		"1:"
+-		"ldr	r2, [r0], #32;"
+-		"subs	r1, r1, #32;"
+-		"bne	1b;"
+-		"mcr	p15, 0, r1, c7, c10, 4;" /*drain write and fill buffer*/
+-		"mrc	p15, 0, r1, c2, c0, 0;" /* CPWAIT */
+-		"mov	r1, r1;"
++		"mov	r0, #0;"
++		"mcr	p15, 0, r0, c7, c10, 4;"	/* drain write buffer */
++		"mcr	p15, 0, r0, c7, c5, 0;"		/* invalidate I$ and BTB */
++		"mrc	p15, 0, r0, c2, c0, 0;"		/* CPWAIT */
++		"mov	r0, r0;"
+ 		"sub	pc, pc, #4;"
+-		/* Disable MMU and jump to kernel entry address */
+-		"mov	r0, %0;"
+-		"mcr	p15, 0, r1, c7, c7, 0;" /* flush I+D cache */
+-		"mrc	p15, 0, r1, c2, c0, 0;" /* CPWAIT */
+-		"mov	r1, r1;"
+-		"sub	pc, pc, #4;"
+-		"mov	r1, #(0x00000010 | 0x00000020);"
+-		/*
+-		 * Put the rest of instructions into the same cacheline
+-		 * to make sure no I$ refill after invalidation.
+-		 */
+-		"b	2f;"
+-		".align 5;"
+-		"2:"
+-		"mcr	p15, 0, r1, c1, c0, 0;" /* Write new control register */
+-		"mcr	p15, 0, r1, c8, c7, 0;" /* invalidate I+D TLB */
+-		"mcr	p15, 0, r1, c7, c5, 0;" /* invalidate I$ and BTB */
+-		"mcr	p15, 0, r1, c7, c10, 4;" /*drain write and fill buffer*/
+-		"mrc	p15, 0, r1, c2, c0, 0;" /* CPWAIT_AND_RETURN */
+-		"sub	pc, r0, r1, lsr #32;"
+-		:: "r" (addr), "r" (datacacheclean) : "r0", "r1", "r2");
++		::: "r0");
++
++	((void (*)(u_long, u_long, u_long, u_long))stub)(LIN2PHYS(ops), nops,
++	    elf->e_entry, LIN2PHYS(table));
++	/* NOTREACHED */
++
++nomem:
++	printk("%s: out of memory for the kernel copy\n", ZBOOTMOD_NAME);
++	free_all(ops, opsorder, table, stub);
+ }
+ 
+ /*

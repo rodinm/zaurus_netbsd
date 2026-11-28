@@ -1,0 +1,269 @@
+--- a/sys/arch/zaurus/dev/w100.c
++++ b/sys/arch/zaurus/dev/w100.c
+@@ -50,8 +50,10 @@
+ #include <machine/cpu.h>
+ #include <arm/cpufunc.h>
+ 
++#include <zaurus/zaurus/zaurus_var.h>
+ #include <zaurus/dev/w100reg.h>
+ #include <zaurus/dev/w100var.h>
++#include <zaurus/dev/zsspvar.h>
+ 
+ #include "wsdisplay.h"
+ 
+@@ -69,12 +71,15 @@
+ static void w100_lcd_geometry(struct w100_softc *sc,
+                  const struct w100_panel_geometry *geom);
+ #if NWSDISPLAY > 0
++static int  w100_set_qvga(struct w100_softc *sc, int on);
+ static void w100_setup_rasops(struct w100_softc *sc,
+ 		 struct rasops_info *rinfo,
+ 		 struct w100_wsscreen_descr *descr,
+ 		 const struct w100_panel_geometry *geom);
+ #endif
+ 
++#define w100_reg_read(sc, offset) \
++	bus_space_read_4((sc)->iot, (sc)->ioh_reg, offset)
+ #define w100_reg_write(sc, offset, value) \
+     bus_space_write_4((sc)->iot, (sc)->ioh_reg, offset, value)
+ 
+@@ -483,11 +488,125 @@
+ 	case WSDISPLAYIO_GCURSOR:
+ 	case WSDISPLAYIO_SCURSOR:
+ 		return EPASSTHROUGH;	/* XXX */
++
++	case W100IO_QVGA:
++		return w100_set_qvga(sc, *(int *)data);
+ 	}
+ 
+ 	return EPASSTHROUGH;
+ }
++
++/*
++ * zaurus_os: the 320x240 mode of the SL-C860's panel, for games. The LCD
++ * timing generator (LZ9JG18) then doubles every pixel itself, so a game
++ * writes a quarter of the data into the W100 (whose bus takes ~14 MB/s),
++ * and the panel is refreshed ~60 times a second instead of ~26.
++ *
++ * Timings from Linux (corgi.c corgi_fb_modes[1], w100fb.c w100_init_lcd and
++ * w100_set_dispregs, rotated as the 640x480 screen); the pixel clock comes
++ * from the 12.5 MHz crystal divided by 2, as there, but the system clock is
++ * left as the Sharp ROM set it (Linux drops it to the crystal, which could
++ * slow the bus). The frame lies at W100_QVGA_OFFSET, apart from the screen
++ * of X, which shows again unchanged afterwards. The panel's phase adjustment
++ * is left as it is: Linux sets 9 for QVGA, but for VGA the value calibrated
++ * by Sharp, which NetBSD cannot read, so changing it could not be undone.
++ */
++static const uint32_t w100_qvga_regs[][2] = {
++	{ W100_REG_ACTIVE_H_DISP,	0x01170027 },	/* 0x27 .. 0x27 + 240 */
++	{ W100_REG_ACTIVE_V_DISP,	0x01410001 },	/* 1 .. 1 + 320 */
++	{ W100_REG_GRAPHIC_H_DISP,	0x01170027 },
++	{ W100_REG_GRAPHIC_V_DISP,	0x01410001 },
++	{ W100_REG_CRTC_TOTAL,		0x01410145 },	/* 325 x 321 */
++	{ W100_REG_CRTC_SS,		0x81170027 },
++	{ W100_REG_CRTC_LS,		0xa0140000 },
++	{ W100_REG_CRTC_GS,		0xc0140014 },
++	{ W100_REG_CRTC_VPOS_GS,	0x00010141 },
++	{ W100_REG_CRTC_REV,		0x00400008 },
++	{ W100_REG_CRTC_DCLK,		0xa0000000 },
++	{ W100_REG_CRTC_GCLK,		0x8015010f },
++	{ W100_REG_CRTC_GOE,		0x80100110 },
++	{ W100_REG_CRTC_PS1_ACTIVE,	0x41060010 },
++	{ W100_REG_CRTC_FRAME,		0 },
++	{ W100_REG_CRTC_FRAME_VPOS,	0 },
++	{ W100_REG_CRTC_DEFAULT_COUNT,	0 },
++	/* depth 16, portrait 90 degrees, crtc and requests on, 0xa0 requests */
++	{ W100_REG_GRAPHIC_CTRL,	0x00d41c0e },
++	/* the last line of the frame (rotated): 0x900000 + 320 * 239 * 2 */
++	{ W100_REG_GRAPHIC_OFFSET,	0x00800000 + W100_QVGA_OFFSET +
++	    W100_QVGA_WIDTH * (W100_QVGA_HEIGHT - 1) * 2 },
++	{ W100_REG_GRAPHIC_PITCH,	W100_QVGA_WIDTH * 2 },
++	{ W100_REG_PCLK_CTRL,		0 },		/* see w100_set_qvga */
++};
+ 
++#define LZ9JG18_RESCTL		0	/* resolution: 0 VGA, 1 QVGA */
++
++/* Wait for the vertical blank (Linux w100fb.c w100_vsync) */
++static void
++w100_vsync(struct w100_softc *sc)
++{
++	uint32_t cntl;
++	int timeout = 30000;		/* 30 ms, a frame takes ~17-40 ms */
++
++	w100_reg_write(sc, W100_REG_DISP_INT_CNTL,
++	    (w100_reg_read(sc, W100_REG_ACTIVE_V_DISP) >> 16) & 0x3ff);
++	cntl = w100_reg_read(sc, W100_REG_GEN_INT_CNTL) & ~0x2;
++	w100_reg_write(sc, W100_REG_GEN_INT_CNTL, cntl);
++	w100_reg_write(sc, W100_REG_GEN_INT_STATUS, 0x2);
++	w100_reg_write(sc, W100_REG_GEN_INT_CNTL, cntl | 0x2);
++	w100_reg_write(sc, W100_REG_GEN_INT_STATUS, 0x2);
++	while (timeout-- > 0 &&
++	    (w100_reg_read(sc, W100_REG_GEN_INT_STATUS) & 0x2) == 0)
++		delay(1);
++	w100_reg_write(sc, W100_REG_GEN_INT_CNTL, cntl);
++	w100_reg_write(sc, W100_REG_GEN_INT_STATUS, 0x2);
++}
++
++static int
++w100_set_qvga(struct w100_softc *sc, int on)
++{
++	size_t i, n = __arraycount(w100_qvga_regs);
++	uint32_t val;
++	int s;
++
++	if (!ZAURUS_ISC860 || sc->geometry->rotate != W100_PANEL_ROTATE_CW)
++		return ENODEV;
++	CTASSERT(__arraycount(w100_qvga_regs) <= __arraycount(sc->vga_regs));
++	on = on != 0;
++	if (on == sc->qvga)
++		return 0;
++
++	s = splhigh();
++	if (on)
++		for (i = 0; i < n; i++)
++			sc->vga_regs[i] = w100_reg_read(sc, w100_qvga_regs[i][0]);
++	w100_vsync(sc);
++	/* hold the double-buffered registers while they change */
++	w100_reg_write(sc, W100_REG_DISP_DB_BUF_CTRL, 0x00000078);
++	for (i = 0; i < n; i++) {
++		if (!on)
++			val = sc->vga_regs[i];
++		else if (w100_qvga_regs[i][0] == W100_REG_PCLK_CTRL)
++			/* crystal (source 0), divided by 1 + 1 */
++			val = (sc->vga_regs[i] & ~0xf3) | (1 << 4);
++		else
++			val = w100_qvga_regs[i][1];
++		w100_reg_write(sc, w100_qvga_regs[i][0], val);
++	}
++	w100_reg_write(sc, W100_REG_DISP_DB_BUF_CTRL, 0x0000007b);
++	splx(s);
++	zssp_write_lz9jg18_reg(LZ9JG18_RESCTL, on);
++	sc->qvga = on;
++
++	if (on && !sc->vga_logged) {		/* to compare with Linux's */
++		sc->vga_logged = 1;
++		printf("%s: 320x240 mode; 640x480 was:", device_xname(sc->dev));
++		for (i = 0; i < n; i++)
++			printf(" %08x", sc->vga_regs[i]);
++		printf("\n");
++	}
++	return 0;
++}
++
+ paddr_t
+ w100_mmap(void *v, void *vs, off_t offset, int prot)
+ {
+@@ -497,8 +616,10 @@
+ 	if (scr == NULL)
+ 		return -1;
+ 
+-	if (offset < 0 ||
+-	    offset >= scr->rinfo.ri_stride * scr->rinfo.ri_height)
++	/* zaurus_os: and the 320x240 frame of w100_set_qvga */
++	if (offset < 0 || (offset >= scr->rinfo.ri_stride * scr->rinfo.ri_height &&
++	    (offset < W100_QVGA_OFFSET || offset >= W100_QVGA_OFFSET +
++	    W100_QVGA_WIDTH * W100_QVGA_HEIGHT * 2)))
+ 		return -1;
+ 
+ 	/*
+--- a/sys/arch/zaurus/dev/w100reg.h
++++ b/sys/arch/zaurus/dev/w100reg.h
+@@ -7,3 +7,25 @@
+ #define W100_REG_GRAPHIC_PITCH           0x041c
+ 
+ #define W100_REG_DISP_DB_BUF_CTRL        0x04d8
++
++/* zaurus_os: for the 320x240 mode (offsets as in Linux w100fb.h) */
++#define W100_REG_GEN_INT_CNTL            0x0200
++#define W100_REG_GEN_INT_STATUS          0x0204
++#define W100_REG_CRTC_TOTAL              0x0420
++#define W100_REG_ACTIVE_H_DISP           0x0424
++#define W100_REG_ACTIVE_V_DISP           0x0428
++#define W100_REG_GRAPHIC_H_DISP          0x042c
++#define W100_REG_GRAPHIC_V_DISP          0x0430
++#define W100_REG_DISP_INT_CNTL           0x0488
++#define W100_REG_CRTC_SS                 0x048c
++#define W100_REG_CRTC_LS                 0x0490
++#define W100_REG_CRTC_REV                0x0494
++#define W100_REG_CRTC_DCLK               0x049c
++#define W100_REG_CRTC_GS                 0x04a0
++#define W100_REG_CRTC_VPOS_GS            0x04a4
++#define W100_REG_CRTC_GCLK               0x04a8
++#define W100_REG_CRTC_GOE                0x04ac
++#define W100_REG_CRTC_FRAME              0x04b0
++#define W100_REG_CRTC_FRAME_VPOS         0x04b4
++#define W100_REG_CRTC_DEFAULT_COUNT      0x04e0
++#define W100_REG_CRTC_PS1_ACTIVE         0x04f0
+--- a/sys/arch/zaurus/dev/w100var.h
++++ b/sys/arch/zaurus/dev/w100var.h
+@@ -19,6 +19,9 @@
+ 
+ struct w100_softc {
+ 	device_t	dev;
++	int		qvga;		/* zaurus_os: 320x240 mode (w100_set_qvga) */
++	int		vga_logged;
++	uint32_t	vga_regs[32];	/* registers it changed, to put back */
+ 	/* control register */
+ 	bus_space_tag_t	iot;
+ 	bus_space_handle_t	ioh_cfg; /* config */
+@@ -67,6 +70,17 @@
+ #define W100_INTMEM_SIZE    (0x00060000)
+ #define W100_EXTMEM_SIZE    (0x00160000)
+ 
++/*
++ * zaurus_os: the SL-C860 panel's 320x240 mode for games (w100_set_qvga).
++ * The frame is 320x240 RGB565, pitch 640 bytes, at W100_QVGA_OFFSET in the
++ * mmap of the wsdisplay (/dev/ttyE0), apart from the 640x480 screen of X.
++ * ioctl W100IO_QVGA on /dev/ttyE0: 1 switches to it, 0 back to 640x480.
++ */
++#define W100IO_QVGA		_IOW('W', 0xa0, int)
++#define W100_QVGA_OFFSET	0x00100000
++#define W100_QVGA_WIDTH		320
++#define W100_QVGA_HEIGHT	240
++
+ void    w100_attach_subr(struct w100_softc *, bus_space_tag_t,
+              const struct w100_panel_geometry *);
+ int     w100_cnattach(struct w100_wsscreen_descr *,
+--- a/sys/arch/zaurus/dev/zssp.c
++++ b/sys/arch/zaurus/dev/zssp.c
+@@ -415,7 +415,21 @@
+ void
+ zssp_write_lz9jg18(uint32_t data)
+ {
++
++	/* XXX this creates a DAC command from a backlight duty value. */
++	zssp_write_lz9jg18_reg(2, data);
++}
++
++/*
++ * zaurus_os: any register of the LCD timing generator (3-bit address, 5-bit
++ * value; Linux corgi_lcd.c corgi_ssp_lcdtg_send): 0 resolution, 1 phase,
++ * 2 backlight duty, ...
++ */
++void
++zssp_write_lz9jg18_reg(int adrs, int val)
++{
+ 	struct zssp_softc *sc;
++	uint32_t data;
+ 	int sclk_fn;
+ 	int sfrm_fn;
+ 	int txd_fn;
+@@ -426,8 +440,7 @@
+ 	KASSERT(zssp_sc != NULL);
+ 	sc = zssp_sc;
+ 
+-	/* XXX this creates a DAC command from a backlight duty value. */
+-	data = 0x40 | (data & 0x1f);
++	data = ((adrs & 0x07) << 5) | (val & 0x1f);
+ 
+ 	s = splhigh();
+ 
+--- a/sys/arch/zaurus/dev/zsspvar.h
++++ b/sys/arch/zaurus/dev/zsspvar.h
+@@ -35,5 +35,6 @@
+ int		zssp_read_max1111(uint32_t);
+ uint32_t	zssp_read_ads7846(u_int32_t);
+ void		zssp_write_lz9jg18(uint32_t);
++void		zssp_write_lz9jg18_reg(int, int);	/* zaurus_os */
+ 
+ #endif	/* _ZAURUS_DEV_ZSSPVAR_H_ */

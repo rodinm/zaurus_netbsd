@@ -1,0 +1,24 @@
+#
+# ZAURUS_QEMU — kernel for testing in QEMU 8.2 "-M spitz" (emulates SL-C3000:
+# PXA270, PXA LCD controller lcd0, microdrive on PCMCIA). Same userland as the
+# C860 image; only the hardware drivers differ.
+#
+# Console on the FFUART serial port (boot log, shell and DDB for tests); the
+# PDA desktop still runs on the emulated LCD (/etc/rc.d/pdagui).
+#
+# Built by scripts/04_build_kernel.sh; replaces the binary-patched GENERIC.
+#
+
+include 	"arch/zaurus/conf/GENERIC"
+
+no ident
+ident 		"ZAURUS_QEMU"
+
+# Symbols for DDB (ps, bt/a, show all tstiles) — needed to debug boot hangs.
+makeoptions	COPY_SYMTAB=1
+
+# Root is the emulated CF/microdrive; no prompt.
+no config	netbsd
+config		netbsd	root on wd0a type ffs
+
+options 	FFUARTCONSOLE

@@ -1,0 +1,80 @@
+--- a/src/video/x11/SDL_x11events.c	2024-10-13 19:02:49
++++ b/src/video/x11/SDL_x11events.c	2026-10-26 02:58:25
+@@ -29,6 +29,7 @@
+ #include <limits.h> /* For INT_MAX */
+ 
+ #include "SDL_x11video.h"
++#include "SDL_zaurusfb.h"
+ #include "SDL_x11touch.h"
+ #include "SDL_x11xinput2.h"
+ #include "SDL_x11xfixes.h"
+@@ -806,6 +807,7 @@
+ 
+     SDL_assert(videodata != NULL);
+     display = videodata->display;
++    SDL_ZaurusFB_Event(xevent); /* zaurus_os: visibility, moves, exposes */
+ 
+     /* Save the original keycode for dead keys, which are filtered out by
+        the XFilterEvent() call below.
+--- a/src/video/x11/SDL_x11framebuffer.c	2024-01-02 00:19:49
++++ b/src/video/x11/SDL_x11framebuffer.c	2026-10-26 02:58:25
+@@ -23,6 +23,7 @@
+ #ifdef SDL_VIDEO_DRIVER_X11
+ 
+ #include "SDL_x11video.h"
++#include "SDL_zaurusfb.h"	/* zaurus_os: direct frame-buffer output */
+ #include "SDL_x11framebuffer.h"
+ 
+ #ifndef NO_SHARED_MEMORY
+@@ -120,6 +121,8 @@
+                 data->ximage->byte_order = (SDL_BYTEORDER == SDL_BIG_ENDIAN) ? MSBFirst : LSBFirst;
+                 data->use_mitshm = SDL_TRUE;
+                 *pixels = shminfo->shmaddr;
++                SDL_ZaurusFB_Window(display, data->xwindow, X11_XTranslateCoordinates,
++                                    *pixels, *pitch, w, h, data->ximage->bits_per_pixel);
+                 return 0;
+             }
+         }
+@@ -139,6 +142,8 @@
+         return SDL_SetError("Couldn't create XImage");
+     }
+     data->ximage->byte_order = (SDL_BYTEORDER == SDL_BIG_ENDIAN) ? MSBFirst : LSBFirst;
++    SDL_ZaurusFB_Window(display, data->xwindow, X11_XTranslateCoordinates,
++                        *pixels, *pitch, w, h, data->ximage->bits_per_pixel);
+     return 0;
+ }
+ 
+@@ -153,6 +158,13 @@
+ 
+     SDL_GetWindowSizeInPixels(window, &window_w, &window_h);
+ 
++    if (SDL_ZaurusFB_Usable()) {
++        for (i = 0; i < numrects; ++i) {
++            SDL_ZaurusFB_Rect(rects[i].x, rects[i].y, rects[i].w, rects[i].h);
++        }
++        return 0;
++    }
++
+ #ifndef NO_SHARED_MEMORY
+     if (data->use_mitshm) {
+         for (i = 0; i < numrects; ++i) {
+@@ -234,6 +246,7 @@
+     display = data->videodata->display;
+ 
+     if (data->ximage) {
++        SDL_ZaurusFB_Forget(data->xwindow);
+         XDestroyImage(data->ximage);
+ 
+ #ifndef NO_SHARED_MEMORY
+--- a/src/video/x11/SDL_x11window.c	2024-01-02 00:19:49
++++ b/src/video/x11/SDL_x11window.c	2026-10-26 02:58:25
+@@ -672,7 +672,8 @@
+                       ExposureMask | ButtonPressMask | ButtonReleaseMask |
+                       PointerMotionMask | KeyPressMask | KeyReleaseMask |
+                       PropertyChangeMask | StructureNotifyMask |
+-                      KeymapStateMask | fevent));
++                      KeymapStateMask | VisibilityChangeMask | /* SDL_zaurusfb.c */
++                      fevent));
+ 
+     /* For _ICC_PROFILE. */
+     X11_XSelectInput(display, RootWindow(display, screen), PropertyChangeMask);

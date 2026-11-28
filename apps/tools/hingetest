@@ -1,0 +1,76 @@
+#!/bin/sh
+# hingetest - what the SL-C860's hinge switches report in each position of
+# the screen (sysctl hw.zkbd.hinge: bit 0 SWA, bit 1 SWB). Run it in the
+# desktop terminal and follow the steps on the screen: for each position
+# there are 5 s to get there, then 10 s are recorded (a reading every 0.5 s).
+# The closed position cannot be watched: count slowly to 20, then open.
+# For every step the readings are counted ("tablet: 2:20x" = 20 times 2);
+# the summary and every change with its time go to /exchange/hinge.txt
+# (hinge.txt on the card's FAT, next to logs/); later runs are appended.
+OUT=/exchange/hinge.txt
+[ -d /exchange/logs ] || OUT=/root/hinge.txt
+MOVE=5		# seconds to get to the position
+HOLD=10		# seconds recorded in it
+
+v=$(sysctl -n hw.zkbd.hinge 2>/dev/null)
+case "$v" in
+[0-3])	;;
+*)	echo "hingetest: no hinge readings (hw.zkbd.hinge: ${v:-missing})."
+	echo "The new kernel runs from the second boot after the update: switch off and on."
+	exit 1 ;;
+esac
+
+trap 'echo; echo "stopped" | tee -a $OUT; sync; exit 1' INT TERM
+echo "== hingetest $(date '+%Y-%m-%d %H:%M'), $(uname -v | cut -d: -f1)" >> $OUT
+t0=$(date +%s)
+last=
+
+# record <seconds>: a reading every 0.5 s, counted in c0..c3; changes logged
+record() {
+	c0=0 c1=0 c2=0 c3=0
+	n=$(($1 * 2))
+	while [ $n -gt 0 ]; do
+		v=$(sysctl -n hw.zkbd.hinge)
+		eval "c$v=\$((c$v + 1))"
+		if [ "$v" != "$last" ]; then
+			echo "  $(($(date +%s) - t0)) s: hinge $v (SWA $((v & 1)), SWB $((v >> 1 & 1)))" >> $OUT
+			last=$v
+		fi
+		n=$((n - 1))
+		sleep 0.5
+	done
+}
+
+# step <name> <what to do>
+step() {
+	echo
+	echo "== $1: $2"
+	echo "   Move now: recording starts in $MOVE s and takes $HOLD s."
+	record $MOVE
+	echo "   recording..."
+	record $HOLD
+	r=
+	for i in 0 1 2 3; do
+		eval "k=\$c$i"
+		[ $k -gt 0 ] && r="$r $i:${k}x"
+	done
+	echo "$1:$r" | tee -a $OUT
+}
+
+echo "Six positions, 15 s each. Ctrl-C stops."
+step open    "screen open as usual, facing you"
+step turned  "turn the screen round (facing away from you), do not fold it"
+step tablet  "fold it down with the screen up (tablet)"
+step back    "unfold it and turn the screen back, facing you"
+step closed  "close the lid, screen down; count slowly to 20, then open it"
+step open    "open as usual"
+
+echo
+echo "Tablet position, held the way you would use it:"
+printf "  where was the hinge: left, right, top or bottom? [l/r/t/b] "
+read hinge
+printf "  and the side keys (OK, Cancel, jog)? [l/r/t/b] "
+read keys
+echo "held as a tablet: hinge ${hinge:-?}, side keys ${keys:-?}" >> $OUT
+sync
+echo "Saved in $OUT."

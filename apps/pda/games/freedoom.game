@@ -1,0 +1,10 @@
+# A game of the catalog (pda_games), see apps/pda/pda_games.c: key = value.
+# Freedoom: Phase 1, free game data for the Doom engine (public build only);
+# its own saves, apart from those of doom1.wad.
+name    = Freedoom: Phase 1
+info    = Freedoom project, BSD licence
+run     = /games/doom/doomgeneric -iwad /games/doom/freedoom1.wad
+dir     = /games/saves/freedoom
+need    = /games/doom/doomgeneric /games/doom/freedoom1.wad
+save    = /games/saves/freedoom/.savegame/doomsav*.dsg
+missing = No freedoom1.wad in /games/doom

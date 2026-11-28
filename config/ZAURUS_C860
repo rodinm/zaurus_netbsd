@@ -1,0 +1,83 @@
+#
+# ZAURUS_C860 — kernel for the real Sharp SL-C860 (Boxer): PXA255, 64 MB,
+# ATI Imageon 100 (w100lcd), corgi keyboard, WM8731, root on CompactFlash.
+# Offline handheld: no USB host, no network interfaces.
+#
+# Built by scripts/04_build_kernel.sh; replaces the binary-patched GENERIC.
+#
+
+include 	"arch/zaurus/conf/C700"	# GENERIC minus PXA270, lcd0, scoop1;
+					# C7x0 load address
+
+no ident
+ident 		"ZAURUS_C860"
+
+# Symbols for DDB (ps, bt/a, show all tstiles) — needed to debug boot hangs.
+makeoptions	COPY_SYMTAB=1
+
+# No kloader (reboot straight into /netbsd): on the SL-C860 it hung at
+# "kloader: Rebooting..." (first boot, 2026-10-25). Without it reboot(8) resets
+# the Zaurus through the watchdog and the Sharp ROM starts again (then zboot).
+no options 	KLOADER
+
+# Root is always the first partition of the CF card; no prompt, no guessing.
+no config	netbsd
+config		netbsd	root on wd0a type ffs
+
+# No network stack beyond loopback (X11 and local tools still need sockets).
+no options 	INET6
+
+# PCMCIA: keep the CF disk (wdc) and serial cards, drop network cards.
+no wi* at pcmcia?
+no ne* at pcmcia?
+
+# USB host and everything behind it (C860 has only a USB client port).
+no zusb* at pxaip?
+no ohci0 at pxaip?
+no usb* at ohci?
+no uhub* at usb?
+no uhub* at uhub?
+no uhidev* at uhub?
+no ums* at uhidev?
+no wsmouse* at ums?
+no ukbd* at uhidev?
+no wskbd* at ukbd?
+no uhid* at uhidev?
+no umass* at uhub?
+no scsibus* at scsi?
+no sd* at scsibus?
+no cd* at scsibus?
+no uk* at scsibus?
+no aue* at uhub?
+no axe* at uhub?
+no cdce* at uhub?
+no cue* at uhub?
+no kue* at uhub?
+no mue* at uhub?
+no udav* at uhub?
+no url* at uhub?
+no ugen* at uhub?
+
+# PHYs only attach behind the removed USB/PCMCIA network adapters.
+no acphy* at mii?
+no amhphy* at mii?
+no bmtphy* at mii?
+no brgphy* at mii?
+no dmphy* at mii?
+no exphy* at mii?
+no glxtphy* at mii?
+no gphyter* at mii?
+no icsphy* at mii?
+no inphy* at mii?
+no iophy* at mii?
+no lxtphy* at mii?
+no makphy* at mii?
+no nsphy* at mii?
+no nsphyter* at mii?
+no pnaphy* at mii?
+no qsphy* at mii?
+no sqphy* at mii?
+no tlphy* at mii?
+no tqphy* at mii?
+no ukphy* at mii?
+no urlphy* at mii?

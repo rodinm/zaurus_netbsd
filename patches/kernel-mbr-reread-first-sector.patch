@@ -1,0 +1,23 @@
+--- a/sys/kern/subr_disk_mbr.c
++++ b/sys/kern/subr_disk_mbr.c
+@@ -158,6 +158,20 @@
+ 
+ 		/* Note: Magic number is little-endian. */
+ 		mbr = (void *)a->bp->b_data;
++		/*
++		 * zaurus_os: the first transfer after a PCMCIA CF disk is
++		 * re-enabled (opened again after autoconf) can come back as
++		 * zeros (seen in QEMU -M spitz). With the NetBSD label inside
++		 * an MBR partition that loses the label and root fails to mount
++		 * (EINVAL), so read the MBR sector once more before giving up.
++		 */
++		if (mbr->mbr_magic != htole16(MBR_MAGIC) && this_ext == 0) {
++			if (read_sector(a, this_ext, 1)) {
++				a->msg = "dos partition I/O error";
++				return SCAN_ERROR;
++			}
++			mbr = (void *)a->bp->b_data;
++		}
+ 		if (mbr->mbr_magic != htole16(MBR_MAGIC))
+ 			return SCAN_CONTINUE;
+ 

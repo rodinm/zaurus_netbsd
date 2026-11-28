@@ -1,0 +1,9 @@
+# A game of the catalog (pda_games), see apps/pda/pda_games.c: key = value.
+# Shown grey, with the "missing" text, while a "need" file is not there.
+name    = Doom (shareware episode)
+info    = id Software, 1993
+run     = /games/doom/doomgeneric -iwad /games/doom/doom1.wad
+dir     = /games/saves/doom
+need    = /games/doom/doomgeneric /games/doom/doom1.wad
+save    = /games/saves/doom/.savegame/doomsav*.dsg
+missing = No doom1.wad: put it into inbox/ on the card

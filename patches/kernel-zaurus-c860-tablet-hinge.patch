@@ -1,0 +1,163 @@
+--- a/sys/arch/zaurus/dev/zkbd.c
++++ b/sys/arch/zaurus/dev/zkbd.c
+@@ -169,6 +169,8 @@
+ 	struct sysmon_pswitch sc_smpsw;
+ 	struct callout sc_hinge_ch;	/* the C860 hinge switches are polled */
+ 	int sc_hinge_raw;		/* SCOOP GPRR: bit 0 SWA, bit 1 SWB */
++	int sc_hinge_last;		/* the reading before (debouncing) */
++	int sc_position;		/* acted on: 0 open, 2 tablet, 3 closed */
+ };
+ 
+ /*
+@@ -182,8 +184,19 @@
+  */
+ #define ZKBD_C860_KEY_POWER	7
+ #define ZKBD_C860_KEY_FN	93
++#define ZKBD_C860_SENSE_SIDE	7	/* power, OK, Cancel, jog (7, 15 ... 39) */
+ #define ZKBD_POWER_HOLD		(hz)		/* power off after 1 s */
+ #define ZKBD_HINGE_POLL		(hz / 2)
++
++/*
++ * zaurus_os: positions of the SL-C860's screen (sysctl hw.zkbd.position),
++ * from the hinge switches as in Linux (corgi_kbd.c): none - open, SWB alone
++ * - folded with the screen up (tablet), SWA and SWB - closed. SWA alone
++ * does not happen and counts as open.
++ */
++#define ZKBD_POS_OPEN		0
++#define ZKBD_POS_TABLET		2
++#define ZKBD_POS_CLOSED		3
+ 
+ static const struct {
+ 	int	key;
+@@ -214,9 +227,11 @@
+ static void	zkbd_power_key(struct zkbd_softc *, int);
+ static void	zkbd_power_held(void *);
+ static void	zkbd_hinge_poll(void *);
++static void	zkbd_set_position(struct zkbd_softc *, int);
+ static void	zkbd_sysctl_setup(struct zkbd_softc *);
+ 
+ int zkbd_modstate;
++int zkbd_lidclosed;		/* zaurus_os: SL-C860 closed, ztp ignores taps */
+ 
+ static int	zkbd_enable(void *, int);
+ static void	zkbd_set_leds(void *, int);
+@@ -341,6 +356,7 @@
+ 			aprint_error_dev(self, "couldn't register power key\n");
+ 		callout_init(&sc->sc_hinge_ch, 0);
+ 		callout_setfunc(&sc->sc_hinge_ch, zkbd_hinge_poll, sc);
++		sc->sc_hinge_last = -1;
+ 		zkbd_hinge_poll(sc);
+ 		zkbd_sysctl_setup(sc);
+ 	}
+@@ -481,6 +497,18 @@
+ 			bit = pxa2x0_gpio_get_bit(sc->sc_sense_array[i]);
+ 			if (bit && sc->sc_hinge && col < sc->sc_maxkbdcol)
+ 				continue;
++			/*
++			 * zaurus_os: the SL-C860 folded, its screen lies on
++			 * the keyboard. In the tablet position only the keys
++			 * beside the screen are read (power, OK, Cancel, jog),
++			 * closed only the power key. Read as up, so that keys
++			 * held while it was folded go up.
++			 */
++			if (bit && sc->sc_position != ZKBD_POS_OPEN &&
++			    (sc->sc_position == ZKBD_POS_CLOSED ?
++			    i + col * sc->sc_nsense != ZKBD_C860_KEY_POWER :
++			    i != ZKBD_C860_SENSE_SIDE))
++				bit = 0;
+ 			sc->sc_keystate[i + (col * sc->sc_nsense)] = bit;
+ 		}
+ 
+@@ -751,20 +779,53 @@
+ 
+ /*
+  * The C860's hinge switches sit on the SCOOP and raise no interrupt: polled.
+- * Only reported for now (sysctl hw.zkbd.hinge), their meaning on the C860
+- * is still to be measured (in Linux both are active low: SWA lid closed,
+- * SWB screen turned for tablet use).
++ * The raw reading is in sysctl hw.zkbd.hinge; a position counts once read
++ * twice in a row (0.5 s apart, while the screen turns SWB can flicker) and
++ * is in hw.zkbd.position (ZKBD_POS_*: pda_home turns to portrait in the
++ * tablet position).
+  */
+ static void
+ zkbd_hinge_poll(void *v)
+ {
+ 	struct zkbd_softc *sc = v;
++	int raw, pos;
+ 
+-	sc->sc_hinge_raw = scoop_get_hinge();
++	raw = scoop_get_hinge();
++	sc->sc_hinge_raw = raw;
++	if (raw >= 0 && raw == sc->sc_hinge_last) {
++		pos = raw == ZKBD_POS_TABLET || raw == ZKBD_POS_CLOSED ?
++		    raw : ZKBD_POS_OPEN;
++		if (pos != sc->sc_position)
++			zkbd_set_position(sc, pos);
++	}
++	sc->sc_hinge_last = raw;
+ 	callout_schedule(&sc->sc_hinge_ch, ZKBD_HINGE_POLL);
+ }
+ 
++/*
++ * Closed, the screen goes off and taps are ignored (ztp); opened again, it
++ * comes on, also if the power key had turned it off. Keys the screen now
++ * covers go up (zkbd_poll).
++ */
+ static void
++zkbd_set_position(struct zkbd_softc *sc, int pos)
++{
++	int old = sc->sc_position;
++
++	sc->sc_position = pos;
++	zkbd_lidclosed = pos == ZKBD_POS_CLOSED;
++	if (pos == ZKBD_POS_CLOSED) {
++		if (!sc->sc_lcdoff)
++			pmf_event_inject(NULL, PMFE_DISPLAY_OFF);
++	} else if (old == ZKBD_POS_CLOSED) {
++		sc->sc_lcdoff = false;
++		pmf_event_inject(NULL, PMFE_DISPLAY_ON);
++	}
++	if (sc->sc_wskbddev != NULL)
++		zkbd_poll(sc);
++}
++
++static void
+ zkbd_sysctl_setup(struct zkbd_softc *sc)
+ {
+ 	const struct sysctlnode *node;
+@@ -777,6 +838,10 @@
+ 	    CTLTYPE_INT, "hinge",
+ 	    SYSCTL_DESCR("Hinge switches (bit 0 SWA, bit 1 SWB, 1 = high)"),
+ 	    NULL, 0, &sc->sc_hinge_raw, 0, CTL_CREATE, CTL_EOL);
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "position",
++	    SYSCTL_DESCR("Screen position (0 open, 2 tablet, 3 closed)"),
++	    NULL, 0, &sc->sc_position, 0, CTL_CREATE, CTL_EOL);
+ }
+ 
+ static int
+--- a/sys/arch/zaurus/dev/ztp.c
++++ b/sys/arch/zaurus/dev/ztp.c
+@@ -500,7 +500,7 @@
+ static int
+ ztp_irq(void *v)
+ {
+-	extern int zkbd_modstate;
++	extern int zkbd_modstate, zkbd_lidclosed;
+ 	struct ztp_softc *sc = (struct ztp_softc *)v;
+ 	struct ztp_pos tp = { 0, 0, 0 };
+ 	int pindown;
+@@ -531,7 +531,11 @@
+ 	pxa2x0_gpio_clear_intr(sc->sc_tp_int_pin);
+ 
+ 	splx(s);
+-	
++
++	/* zaurus_os: the SL-C860 closed, its screen lies on the keyboard */
++	if (zkbd_lidclosed)
++		down = 0;
++
+ 	if (down) {
+ 		if (!ztp_rawmode) {
+ 			tpcalib_trans(&sc->sc_tpcalib, tp.x, tp.y, &x, &y);

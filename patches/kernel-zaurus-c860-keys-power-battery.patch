@@ -1,0 +1,636 @@
+--- a/sys/arch/zaurus/dev/zkbd.c
++++ b/sys/arch/zaurus/dev/zkbd.c
+@@ -34,6 +34,7 @@
+ #include <sys/proc.h>
+ #include <sys/signalvar.h>
+ #include <sys/callout.h>
++#include <sys/sysctl.h>
+ 
+ #include <arm/xscale/pxa2x0reg.h>
+ #include <arm/xscale/pxa2x0_gpio.h>
+@@ -43,8 +44,11 @@
+ #include <dev/wscons/wsksymdef.h>
+ #include <dev/wscons/wsksymvar.h>
+ 
++#include <dev/sysmon/sysmonvar.h>
++
+ #include <zaurus/zaurus/zaurus_var.h>
+ #include <zaurus/dev/zkbdmap.h>
++#include <zaurus/dev/scoopvar.h>
+ #if NLCDCTL > 0
+ #include <zaurus/dev/lcdctlvar.h>
+ #endif
+@@ -156,8 +160,41 @@
+ 	char sc_rep[MAXKEYS];
+ 	int sc_nrep;
+ #endif
++
++	/* zaurus_os: SL-C860 hot keys, power key and hinge switches */
++	char *sc_hotheld;		/* went down as a hot key: not passed on */
++	struct callout sc_power_ch;	/* power key held long enough */
++	bool sc_power_long;		/* ... and handled as such */
++	bool sc_lcdoff;			/* the power key turned the screen off */
++	struct sysmon_pswitch sc_smpsw;
++	struct callout sc_hinge_ch;	/* the C860 hinge switches are polled */
++	int sc_hinge_raw;		/* SCOOP GPRR: bit 0 SWA, bit 1 SWB */
+ };
+ 
++/*
++ * zaurus_os: SL-C860 hot keys. X reads the keyboard raw, so wscons's command
++ * keys (brightness on Fn+3/Fn+4 in the console map) never work there; these
++ * are handled here, in X, games and the console alike, and not passed on:
++ * Fn+1/Fn+2 volume down/up (zaudio), Fn+3/Fn+4 brightness down/up (lcdctl).
++ * The power key (no suspend on NetBSD/zaurus): a short press turns the
++ * screen off and on, held for a second it powers off (powerd runs
++ * /etc/powerd/scripts/power_button).
++ */
++#define ZKBD_C860_KEY_POWER	7
++#define ZKBD_C860_KEY_FN	93
++#define ZKBD_POWER_HOLD		(hz)		/* power off after 1 s */
++#define ZKBD_HINGE_POLL		(hz / 2)
++
++static const struct {
++	int	key;
++	pmf_generic_event_t event;
++} zkbd_hotkeys_c860[] = {
++	{  8, PMFE_AUDIO_VOLUME_DOWN },		/* Fn+1 */
++	{  9, PMFE_AUDIO_VOLUME_UP },		/* Fn+2 */
++	{ 16, PMFE_DISPLAY_BRIGHTNESS_DOWN },	/* Fn+3 */
++	{ 17, PMFE_DISPLAY_BRIGHTNESS_UP },	/* Fn+4 */
++};
++
+ static struct zkbd_softc *zkbd_sc;
+ 
+ static int	zkbd_match(device_t, cfdata_t, void *);
+@@ -173,6 +210,11 @@
+ static int	zkbd_sync(void *v);
+ static int	zkbd_hinge(void *v);
+ static bool	zkbd_resume(device_t dv, const pmf_qual_t *);
++static int	zkbd_hotkey(struct zkbd_softc *, int, int);
++static void	zkbd_power_key(struct zkbd_softc *, int);
++static void	zkbd_power_held(void *);
++static void	zkbd_hinge_poll(void *);
++static void	zkbd_sysctl_setup(struct zkbd_softc *);
+ 
+ int zkbd_modstate;
+ 
+@@ -288,6 +330,21 @@
+ 	sc->sc_keystate = kmem_zalloc(sc->sc_nsense * sc->sc_nstrobe,
+ 	    KM_SLEEP);
+ 
++	if (ZAURUS_ISC860) {
++		sc->sc_hotheld = kmem_zalloc(sc->sc_nsense * sc->sc_nstrobe,
++		    KM_SLEEP);
++		callout_init(&sc->sc_power_ch, 0);
++		callout_setfunc(&sc->sc_power_ch, zkbd_power_held, sc);
++		sc->sc_smpsw.smpsw_name = device_xname(self);
++		sc->sc_smpsw.smpsw_type = PSWITCH_TYPE_POWER;
++		if (sysmon_pswitch_register(&sc->sc_smpsw) != 0)
++			aprint_error_dev(self, "couldn't register power key\n");
++		callout_init(&sc->sc_hinge_ch, 0);
++		callout_setfunc(&sc->sc_hinge_ch, zkbd_hinge_poll, sc);
++		zkbd_hinge_poll(sc);
++		zkbd_sysctl_setup(sc);
++	}
++
+ 	/* set all the strobe bits */
+ 	for (i = 0; i < sc->sc_nstrobe; i++) {
+ 		pin = sc->sc_strobe_array[i];
+@@ -472,6 +529,9 @@
+ 
+ 		keystate = sc->sc_keystate[i];
+ 		keysdown |= keystate; /* if any keys held */
++
++		if (sc->sc_hotheld != NULL && zkbd_hotkey(sc, i, keystate))
++			continue;
+ 
+ #ifdef WSDISPLAY_COMPAT_RAWKBD
+ 		if (sc->sc_polling == 0 && sc->sc_rawkbd) {
+@@ -616,9 +676,109 @@
+ #endif
+ 	}
+ 
++	return 1;
++}
++
++/*
++ * A C860 hot key (see zkbd_hotkeys_c860) or the power key: handled here and
++ * not passed on, returns 1; any other key, 0.
++ */
++static int
++zkbd_hotkey(struct zkbd_softc *sc, int key, int down)
++{
++	int changed = sc->sc_okeystate[key] != down;
++	size_t i;
++
++	if (key == ZKBD_C860_KEY_POWER) {
++		if (changed) {
++			sc->sc_okeystate[key] = down;
++			zkbd_power_key(sc, down);
++		}
++		return 1;
++	}
++	for (i = 0; i < __arraycount(zkbd_hotkeys_c860); i++)
++		if (zkbd_hotkeys_c860[i].key == key)
++			break;
++	if (i == __arraycount(zkbd_hotkeys_c860))
++		return 0;
++	if (!changed)
++		return sc->sc_hotheld[key];
++	if (down) {
++		/* Fn held: the key is ours until it goes up again */
++		if (!sc->sc_keystate[ZKBD_C860_KEY_FN])
++			return 0;
++		sc->sc_hotheld[key] = 1;
++		sc->sc_okeystate[key] = 1;
++		pmf_event_inject(NULL, zkbd_hotkeys_c860[i].event);
++		return 1;
++	}
++	if (!sc->sc_hotheld[key])
++		return 0;
++	sc->sc_hotheld[key] = 0;
++	sc->sc_okeystate[key] = 0;
+ 	return 1;
+ }
+ 
++static void
++zkbd_power_key(struct zkbd_softc *sc, int down)
++{
++
++	if (down) {
++		sc->sc_power_long = false;
++		callout_schedule(&sc->sc_power_ch, ZKBD_POWER_HOLD);
++		return;
++	}
++	callout_stop(&sc->sc_power_ch);
++	if (sc->sc_power_long)
++		return;
++	sc->sc_lcdoff = !sc->sc_lcdoff;
++	pmf_event_inject(NULL, sc->sc_lcdoff ? PMFE_DISPLAY_OFF :
++	    PMFE_DISPLAY_ON);
++}
++
++static void
++zkbd_power_held(void *v)
++{
++	struct zkbd_softc *sc = v;
++
++	sc->sc_power_long = true;
++	if (sc->sc_lcdoff) {		/* show the shutdown */
++		sc->sc_lcdoff = false;
++		pmf_event_inject(NULL, PMFE_DISPLAY_ON);
++	}
++	sysmon_pswitch_event(&sc->sc_smpsw, PSWITCH_EVENT_PRESSED);
++}
++
++/*
++ * The C860's hinge switches sit on the SCOOP and raise no interrupt: polled.
++ * Only reported for now (sysctl hw.zkbd.hinge), their meaning on the C860
++ * is still to be measured (in Linux both are active low: SWA lid closed,
++ * SWB screen turned for tablet use).
++ */
++static void
++zkbd_hinge_poll(void *v)
++{
++	struct zkbd_softc *sc = v;
++
++	sc->sc_hinge_raw = scoop_get_hinge();
++	callout_schedule(&sc->sc_hinge_ch, ZKBD_HINGE_POLL);
++}
++
++static void
++zkbd_sysctl_setup(struct zkbd_softc *sc)
++{
++	const struct sysctlnode *node;
++
++	if (sysctl_createv(NULL, 0, NULL, &node, 0, CTLTYPE_NODE, "zkbd",
++	    SYSCTL_DESCR("Zaurus keyboard"), NULL, 0, NULL, 0,
++	    CTL_HW, CTL_CREATE, CTL_EOL) != 0)
++		return;
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "hinge",
++	    SYSCTL_DESCR("Hinge switches (bit 0 SWA, bit 1 SWB, 1 = high)"),
++	    NULL, 0, &sc->sc_hinge_raw, 0, CTL_CREATE, CTL_EOL);
++}
++
+ static int
+ zkbd_enable(void *v, int on)
+ {
+--- a/sys/arch/zaurus/dev/scoop.c
++++ b/sys/arch/zaurus/dev/scoop.c
+@@ -164,6 +164,23 @@
+ }
+ 
+ /*
++ * zaurus_os: the SL-C860's hinge switches (SCOOP0 PA12/PA13 inputs), bit 0
++ * SWA, bit 1 SWB, 1 = high; -1 if there is no such SCOOP.
++ */
++int
++scoop_get_hinge(void)
++{
++	struct scoop_softc *sc;
++	uint16_t rv;
++
++	if (!ZAURUS_ISC860 || scoop_cd.cd_ndevs < 1 ||
++	    (sc = device_lookup_private(&scoop_cd, 0)) == NULL)
++		return -1;
++	rv = bus_space_read_2(sc->sc_iot, sc->sc_ioh, SCOOP_GPRR);
++	return ((rv >> SCOOP0_SWA_C860) & 1) | (((rv >> SCOOP0_SWB_C860) & 1) << 1);
++}
++
++/*
+  * Turn the LCD background light and contrast signal on or off.
+  */
+ void
+--- a/sys/arch/zaurus/dev/scoopvar.h
++++ b/sys/arch/zaurus/dev/scoopvar.h
+@@ -24,6 +24,7 @@
+ #define	SCOOP_LED_ORANGE	(1<<1)
+ 
+ void	scoop_set_backlight(int, int);
++int	scoop_get_hinge(void);		/* zaurus_os: SL-C860 */
+ void	scoop_set_irled(int);
+ void	scoop_led_set(int, int);
+ void	scoop_battery_temp_adc(int);
+--- a/sys/arch/zaurus/dev/zapm.c
++++ b/sys/arch/zaurus/dev/zapm.c
+@@ -26,6 +26,7 @@
+ #include <sys/callout.h>
+ #include <sys/selinfo.h> /* XXX: for apm_softc that is exposed here */
+ #include <sys/device.h>
++#include <sys/sysctl.h>
+ 
+ #include <dev/hpc/apm/apmvar.h>
+ 
+@@ -61,6 +62,14 @@
+ 	int battery_volt;
+ 	int battery_full_cnt;
+ 
++	/* zaurus_os: SL-C860 charger (zapm_c860_poll) */
++	int sc_chg;			/* ZAPM_CHG_* */
++	int sc_chg_full;		/* charge-full signals since it started */
++	time_t sc_chg_start;		/* time_uptime when it started */
++	struct timeval sc_lastchgchk;	/* last check while charging */
++	int sc_temp;			/* last MAX1111 readings (hw.zapm) */
++	int sc_acin;
++
+ 	/* GPIO pin */
+ 	int sc_ac_detect_pin;
+ 	int sc_batt_cover_pin;
+@@ -111,12 +120,34 @@
+ static void	zapm_cyclic(void *);
+ static void	zapm_poll(void *);
+ static void	zapm_poll1(void *, int);
++static int	zapm_get_ac_state(struct zapm_softc *);
++static int	zapm_get_battery_compartment_state(struct zapm_softc *);
++static int	zapm_get_charge_complete_state(struct zapm_softc *);
++static void	zapm_c860_poll(struct zapm_softc *, int, int, int *, int *);
++static int	zapm_get_battery_volt(void);
++static bool	zapm_shutdown(device_t, int);
++static void	zapm_sysctl_setup(struct zapm_softc *);
+ 
+ /* battery-related GPIO pins */
+ #define GPIO_AC_IN_C3000	115	/* 0=AC connected */
+ #define GPIO_CHRG_CO_C3000	101	/* 1=battery full */
+ #define GPIO_BATT_COVER_C3000	90	/* 0=unlocked */
++/* zaurus_os: SL-C7x0/860 (Linux corgi.h, corgi_pm.c) */
++#define GPIO_AC_IN_C860		1	/* 0=AC connected */
++#define GPIO_CHRG_FULL_C860	16	/* 1=battery full */
++#define GPIO_BAT_COVER_C860	11	/* 0=unlocked */
++#define GPIO_ADC_TEMP_ON_C860	21	/* MAX1111: 0=battery voltage, 1=temperature */
++#define GPIO_LED_ORANGE_C860	13	/* 1=charge LED on */
++#define GPIO_CHRG_ON_C860	38	/* 1=charger on */
++#define GPIO_DISCHARGE_ON_C860	42	/* load for measuring (Linux: suspended only) */
++#define GPIO_CHRG_UKN_C860	43	/* 0 while awake (Linux corgi_charge) */
+ 
++/* zaurus_os: SL-C860 charger states (sysctl hw.zapm.charge) */
++#define ZAPM_CHG_ERROR		(-1)	/* temperature or A/C out of range */
++#define ZAPM_CHG_OFF		0
++#define ZAPM_CHG_ON		1
++#define ZAPM_CHG_FULL		2
++
+ /* Cyclic timer value */
+ #define	CYCLIC_TIME	(60 * hz)	/* 60s */
+ 
+@@ -124,7 +155,7 @@
+ zapm_match(device_t parent, cfdata_t cf, void *aux)
+ {
+ 
+-	if (ZAURUS_ISC1000 || ZAURUS_ISC3000)
++	if (ZAURUS_ISC1000 || ZAURUS_ISC3000 || ZAURUS_ISC860)
+ 		return 1;
+ 	return 0;
+ }
+@@ -151,6 +182,18 @@
+ 		sc->sc_ac_detect_pin = GPIO_AC_IN_C3000;
+ 		sc->sc_batt_cover_pin = GPIO_BATT_COVER_C3000;
+ 		sc->sc_charge_comp_pin = GPIO_CHRG_CO_C3000;
++	} else if (ZAURUS_ISC860) {
++		sc->sc_ac_detect_pin = GPIO_AC_IN_C860;
++		sc->sc_batt_cover_pin = GPIO_BAT_COVER_C860;
++		sc->sc_charge_comp_pin = GPIO_CHRG_FULL_C860;
++		/* the MAX1111 reads the battery voltage, not its temperature */
++		pxa2x0_gpio_set_function(GPIO_ADC_TEMP_ON_C860, GPIO_OUT | GPIO_CLR);
++		/* charger off until zapm_c860_poll decides */
++		pxa2x0_gpio_set_function(GPIO_CHRG_ON_C860, GPIO_OUT | GPIO_CLR);
++		pxa2x0_gpio_set_function(GPIO_CHRG_UKN_C860, GPIO_OUT | GPIO_CLR);
++		pxa2x0_gpio_set_function(GPIO_DISCHARGE_ON_C860, GPIO_OUT | GPIO_CLR);
++		pxa2x0_gpio_set_function(GPIO_LED_ORANGE_C860, GPIO_OUT | GPIO_CLR);
++		sc->sc_chg = ZAPM_CHG_OFF;
+ 	} else {
+ 		/* XXX */
+ 		return;
+@@ -197,9 +240,21 @@
+ 
+ 	sc->sc_apmdev = config_found(self, &aaa, apmprint, CFARGS_NONE);
+ 	if (sc->sc_apmdev != NULL) {
++		if (ZAURUS_ISC860)	/* zaurus_os: to check the readings */
++			aprint_normal_dev(self, "battery %d (MAX1111), "
++			    "A/C %s, cover %s, charge-full %d\n",
++			    zapm_get_battery_volt(),
++			    zapm_get_ac_state(sc) == APM_AC_ON ? "on" : "off",
++			    zapm_get_battery_compartment_state(sc) ?
++			    "locked" : "open", zapm_get_charge_complete_state(sc));
+ 		zapm_poll1(sc, 0);
+ 		callout_schedule(&sc->sc_cyclic_poll, CYCLIC_TIME);
+ 	}
++	if (ZAURUS_ISC860) {
++		zapm_sysctl_setup(sc);
++		if (!pmf_device_register1(self, NULL, NULL, zapm_shutdown))
++			aprint_error_dev(self, "couldn't establish power handler\n");
++	}
+ }
+ 
+ static int
+@@ -568,6 +623,59 @@
+ 
+ static const struct battery_info *zaurus_main_battery = &zaurus_battery_c3000;
+ 
++/*
++ * zaurus_os: SL-C860 without the charger running (Linux sharpsl_pm.c
++ * sharpsl_battery_levels_noac); while it charges the voltage reads higher and
++ * the table above (Linux's _acin one) applies. Low below 185, critical below
++ * 175 (corgi_pm.c status_*_noac).
++ */
++static const struct battery_threshold zaurus_battery_life_c860[] = {
++	{ 100,	213,	CONFIG_HOOK_BATT_HIGH		},
++	{  98,	212,	CONFIG_HOOK_BATT_HIGH		},
++	{  95,	211,	CONFIG_HOOK_BATT_HIGH		},
++	{  93,	210,	CONFIG_HOOK_BATT_HIGH		},
++	{  90,	209,	CONFIG_HOOK_BATT_HIGH		},
++	{  88,	208,	CONFIG_HOOK_BATT_HIGH		},
++	{  85,	207,	CONFIG_HOOK_BATT_HIGH		},
++	{  83,	206,	CONFIG_HOOK_BATT_HIGH		},
++	{  80,	205,	CONFIG_HOOK_BATT_HIGH		},
++	{  78,	204,	CONFIG_HOOK_BATT_HIGH		},
++	{  75,	203,	CONFIG_HOOK_BATT_HIGH		},
++	{  73,	202,	CONFIG_HOOK_BATT_HIGH		},
++	{  70,	201,	CONFIG_HOOK_BATT_HIGH		},
++	{  68,	200,	CONFIG_HOOK_BATT_HIGH		},
++	{  65,	199,	CONFIG_HOOK_BATT_HIGH		},
++	{  63,	198,	CONFIG_HOOK_BATT_HIGH		},
++	{  60,	197,	CONFIG_HOOK_BATT_HIGH		},
++	{  58,	196,	CONFIG_HOOK_BATT_HIGH		},
++	{  55,	195,	CONFIG_HOOK_BATT_HIGH		},
++	{  53,	194,	CONFIG_HOOK_BATT_HIGH		},
++	{  50,	193,	CONFIG_HOOK_BATT_HIGH		},
++	{  48,	192,	CONFIG_HOOK_BATT_HIGH		},
++	{  45,	191,	CONFIG_HOOK_BATT_HIGH		},
++	{  43,	190,	CONFIG_HOOK_BATT_HIGH		},
++	{  40,	189,	CONFIG_HOOK_BATT_HIGH		},
++	{  38,	188,	CONFIG_HOOK_BATT_HIGH		},
++	{  35,	187,	CONFIG_HOOK_BATT_HIGH		},
++	{  33,	186,	CONFIG_HOOK_BATT_HIGH		},
++	{  30,	185,	CONFIG_HOOK_BATT_HIGH		},
++	{  28,	184,	CONFIG_HOOK_BATT_LOW		},
++	{  25,	183,	CONFIG_HOOK_BATT_LOW		},
++	{  23,	182,	CONFIG_HOOK_BATT_LOW		},
++	{  20,	181,	CONFIG_HOOK_BATT_LOW		},
++	{  18,	180,	CONFIG_HOOK_BATT_LOW		},
++	{  15,	179,	CONFIG_HOOK_BATT_LOW		},
++	{  13,	178,	CONFIG_HOOK_BATT_LOW		},
++	{  10,	177,	CONFIG_HOOK_BATT_LOW		},
++	{   8,	176,	CONFIG_HOOK_BATT_LOW		},
++	{   5,	175,	CONFIG_HOOK_BATT_LOW		},
++	{   0,	  0,	CONFIG_HOOK_BATT_CRITICAL	}
++};
++
++static const struct battery_info zaurus_battery_c860 = {
++	zaurus_battery_life_c860
++};
++
+ /* Restart charging this many times before accepting BATT_FULL. */
+ #define	MIN_BATT_FULL		2
+ 
+@@ -653,6 +761,16 @@
+ 		scoop_discharge_battery(0);
+ 		scoop_charge_battery(enable, 0);
+ 		scoop_led_set(SCOOP_LED_ORANGE, enable);
++	} else if (ZAURUS_ISC860) {
++		/* Linux corgi_charge() while awake: CHRG_ON, CHRG_UKN low */
++		pxa2x0_gpio_clear_bit(GPIO_CHRG_UKN_C860);
++		if (enable) {
++			pxa2x0_gpio_set_bit(GPIO_CHRG_ON_C860);
++			pxa2x0_gpio_set_bit(GPIO_LED_ORANGE_C860);
++		} else {
++			pxa2x0_gpio_clear_bit(GPIO_CHRG_ON_C860);
++			pxa2x0_gpio_clear_bit(GPIO_LED_ORANGE_C860);
++		}
+ 	}
+ }
+ 
+@@ -788,8 +906,153 @@
+ 	    ((volt - bthr[i].value) * 100) /
+ 	    (bthr[i-1].value - bthr[i].value) *
+ 	    (bthr[i-1].percent - bthr[i].percent) / 100);
++}
++
++/*
++ * zaurus_os: the SL-C860 charger, after Linux sharpsl_pm.c / corgi_pm.c
++ * (husky, which has the charge-full interrupt). The charger is switched on
++ * while A/C is connected and the battery cover locked, if the battery
++ * temperature and the A/C voltage are in range (checked again every minute);
++ * the second charge-full signal ends it (the first one restarts the charger,
++ * as Linux does). Six hours at most. Once full it starts again when the
++ * battery falls below ~80%; after an error only when A/C is plugged in again.
++ * Not supervised while NetBSD is halted: zapm_shutdown switches it off.
++ */
++#define	C860_CHARGE_ON_TEMP	0xe0	/* MAX1111: not above (corgi_pm.c) */
++#define	C860_CHARGE_ACIN_HIGH	0x9b	/* A/C: 6 V */
++#define	C860_CHARGE_ACIN_LOW	0x34	/* A/C: 2 V */
++#define	C860_CHARGE_MAX_TIME	(6 * 60 * 60)
++#define	C860_RECHARGE_VOLT	205	/* ~80% */
++
++static int
++zapm_c860_charge_ok(struct zapm_softc *sc)
++{
++
++	pxa2x0_gpio_set_bit(GPIO_ADC_TEMP_ON_C860);
++	delay(10000);
++	sc->sc_temp = max1111_adc_value_avg(BATT_THM, 10);
++	pxa2x0_gpio_clear_bit(GPIO_ADC_TEMP_ON_C860);
++	delay(10000);
++	sc->sc_acin = max1111_adc_value_avg(JK_VAD, 10);
++	if (sc->sc_temp > C860_CHARGE_ON_TEMP) {
++		aprint_normal_dev(sc->sc_dev, "not charging: battery temperature "
++		    "%d out of range\n", sc->sc_temp);
++		return 0;
++	}
++	if (sc->sc_acin > C860_CHARGE_ACIN_HIGH ||
++	    sc->sc_acin < C860_CHARGE_ACIN_LOW) {
++		aprint_normal_dev(sc->sc_dev, "not charging: A/C voltage %d "
++		    "out of range\n", sc->sc_acin);
++		return 0;
++	}
++	return 1;
+ }
+ 
++static void
++zapm_c860_poll(struct zapm_softc *sc, int ac_state, int bc_lock,
++    int *charging, int *volt)
++{
++	static const struct timeval chkrate = { 60, 0 };
++	int full;
++
++	*volt = sc->battery_volt;
++	if (*volt == 0 || ratecheck(&sc->sc_lastbattchk, &zapm_battchkrate))
++		*volt = zapm_get_battery_volt();
++
++	if (ac_state != APM_AC_ON || !bc_lock) {
++		if (sc->sc_chg == ZAPM_CHG_ON) {
++			zapm_set_charging(sc, 0);
++			aprint_normal_dev(sc->sc_dev, "charging stopped (%s), "
++			    "battery %d\n", bc_lock ? "A/C off" : "cover open",
++			    *volt);
++		}
++		sc->sc_chg = ZAPM_CHG_OFF;
++	} else switch (sc->sc_chg) {
++	case ZAPM_CHG_FULL:
++		if (*volt >= C860_RECHARGE_VOLT)
++			break;
++		/* FALLTHROUGH */
++	case ZAPM_CHG_OFF:
++		if (!zapm_c860_charge_ok(sc)) {
++			sc->sc_chg = ZAPM_CHG_ERROR;
++			break;
++		}
++		zapm_set_charging(sc, 1);
++		sc->sc_chg = ZAPM_CHG_ON;
++		sc->sc_chg_full = 0;
++		sc->sc_chg_start = time_uptime;
++		getmicrouptime(&sc->sc_lastchgchk);
++		aprint_normal_dev(sc->sc_dev, "charging, battery %d, "
++		    "temperature %d, A/C %d\n", *volt, sc->sc_temp, sc->sc_acin);
++		break;
++	case ZAPM_CHG_ON:
++		full = zapm_get_charge_complete_state(sc);
++		if (full && ++sc->sc_chg_full < MIN_BATT_FULL) {
++			/* the first signal: restart (Linux sharpsl_chrg_full_timer) */
++			zapm_set_charging(sc, 0);
++			delay(15000);
++			zapm_set_charging(sc, 1);
++		} else if (full) {
++			zapm_set_charging(sc, 0);
++			sc->sc_chg = ZAPM_CHG_FULL;
++			aprint_normal_dev(sc->sc_dev, "charged in %lld min\n",
++			    (long long)(time_uptime - sc->sc_chg_start) / 60);
++		} else if (time_uptime - sc->sc_chg_start > C860_CHARGE_MAX_TIME) {
++			zapm_set_charging(sc, 0);
++			sc->sc_chg = ZAPM_CHG_FULL;
++			aprint_normal_dev(sc->sc_dev, "charging stopped after "
++			    "%d hours\n", C860_CHARGE_MAX_TIME / 3600);
++		} else if (ratecheck(&sc->sc_lastchgchk, &chkrate) &&
++		    !zapm_c860_charge_ok(sc)) {
++			zapm_set_charging(sc, 0);
++			sc->sc_chg = ZAPM_CHG_ERROR;
++		}
++		break;
++	case ZAPM_CHG_ERROR:
++		break;
++	}
++
++	*charging = sc->sc_chg == ZAPM_CHG_ON ? APM_BATT_FLAG_CHARGING : 0;
++	/* the voltage reads higher while charging (Linux: the _acin table) */
++	zaurus_main_battery = *charging ? &zaurus_battery_c3000 :
++	    &zaurus_battery_c860;
++}
++
++static bool
++zapm_shutdown(device_t self, int howto)
++{
++	struct zapm_softc *sc = device_private(self);
++
++	if (sc->sc_chg == ZAPM_CHG_ON)
++		zapm_set_charging(sc, 0);
++	return true;
++}
++
++static void
++zapm_sysctl_setup(struct zapm_softc *sc)
++{
++	const struct sysctlnode *node;
++
++	if (sysctl_createv(NULL, 0, NULL, &node, 0, CTLTYPE_NODE, "zapm",
++	    SYSCTL_DESCR("Zaurus battery and charger"), NULL, 0, NULL, 0,
++	    CTL_HW, CTL_CREATE, CTL_EOL) != 0)
++		return;
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "battery", SYSCTL_DESCR("Battery voltage (MAX1111)"),
++	    NULL, 0, &sc->battery_volt, 0, CTL_CREATE, CTL_EOL);
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "temperature",
++	    SYSCTL_DESCR("Battery temperature (MAX1111, last check)"),
++	    NULL, 0, &sc->sc_temp, 0, CTL_CREATE, CTL_EOL);
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "acin", SYSCTL_DESCR("A/C voltage (MAX1111, last check)"),
++	    NULL, 0, &sc->sc_acin, 0, CTL_CREATE, CTL_EOL);
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "charge",
++	    SYSCTL_DESCR("Charger: -1 error, 0 off, 1 charging, 2 full"),
++	    NULL, 0, &sc->sc_chg, 0, CTL_CREATE, CTL_EOL);
++}
++
+ /*
+  * Poll power-management related GPIO inputs, update battery life
+  * in softc, and/or control battery charging.
+@@ -809,6 +1072,11 @@
+ 	ac_state = zapm_get_ac_state(sc);
+ 	bc_lock = zapm_get_battery_compartment_state(sc);
+ 
++	if (ZAURUS_ISC860) {
++		zapm_c860_poll(sc, ac_state, bc_lock, &charging, &volt);
++		goto update;
++	}
++
+ 	/* Stop discharging. */
+ 	if (sc->discharging) {
+ 		sc->discharging = 0;
+@@ -879,6 +1147,7 @@
+ 		}
+ 	}
+ 
++update:
+ 	/* Update the cached power state in our softc. */
+ 	if ((ac_state != sc->ac_state)
+ 	 || (charging != (sc->battery_state & APM_BATT_FLAG_CHARGING))) {
+@@ -889,7 +1158,8 @@
+ 		        : (charging ? CONFIG_HOOK_AC_ON_CHARGE
+ 		                    : CONFIG_HOOK_AC_ON_NOCHARGE)));
+ 	}
+-	if (volt != sc->battery_volt) {
++	/* zaurus_os: on the C860 the table changes with the charger */
++	if (volt != sc->battery_volt || ZAURUS_ISC860) {
+ 		sc->battery_volt = volt;
+ 		sc->battery_life = zapm_battery_life(volt);
+ 		config_hook_call(CONFIG_HOOK_PMEVENT,
+--- a/sys/arch/zaurus/conf/files.zaurus
++++ b/sys/arch/zaurus/conf/files.zaurus
+@@ -82,7 +82,7 @@
+ file arch/zaurus/dev/lcdctl.c		lcdctl needs-flag
+ 
+ # GPIO keyboard
+-device zkbd: wskbddev
++device zkbd: wskbddev, sysmon_power
+ attach zkbd at pxaip
+ file arch/zaurus/dev/zkbd.c		zkbd
+ 

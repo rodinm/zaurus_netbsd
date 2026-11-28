@@ -1,0 +1,55 @@
+--- a/sys/arch/arm/sa11x0/sa11x0_ost.c
++++ b/sys/arch/arm/sa11x0/sa11x0_ost.c
+@@ -138,6 +138,30 @@
+ 	bus_space_write_4(sc->sc_iot, sc->sc_ioh, SAOST_SR, 0xf);
+ 
+ 	aprint_normal_dev(self, "SA-11x0 OS Timer\n");
++}
++
++/*
++ * zaurus_os: re-arm a match register after a missed interrupt. The original
++ * code set it to OSCR + 10 (3 us) without checking: when the write lands after
++ * the counter has passed that value (seen under QEMU, where the vCPU can be
++ * preempted between the read and the write), the next match only comes after
++ * the 32-bit counter wraps, ~22 minutes later, and the clock stops. Use a
++ * 100 us margin and retry until the match is still ahead of the counter.
++ */
++#define SAOST_REARM_MARGIN	(TIMER_FREQUENCY / 10000)
++
++static uint32_t
++saost_rearm(struct saost_softc *sc, bus_size_t reg)
++{
++	uint32_t oscr, nextmatch;
++
++	do {
++		oscr = bus_space_read_4(sc->sc_iot, sc->sc_ioh, SAOST_CR);
++		nextmatch = oscr + SAOST_REARM_MARGIN;
++		bus_space_write_4(sc->sc_iot, sc->sc_ioh, reg, nextmatch);
++		oscr = bus_space_read_4(sc->sc_iot, sc->sc_ioh, SAOST_CR);
++	} while ((int32_t)(nextmatch - oscr) <= 0);
++	return nextmatch;
+ }
+ 
+ static int
+@@ -167,9 +191,7 @@
+ 		 */
+ 
+ 		s = splhigh();
+-		oscr = bus_space_read_4(sc->sc_iot, sc->sc_ioh, SAOST_CR);
+-		nextmatch = oscr + 10;
+-		bus_space_write_4(sc->sc_iot, sc->sc_ioh, SAOST_MR0, nextmatch);
++		nextmatch = saost_rearm(sc, SAOST_MR0);
+ 		splx(s);
+ 	}
+ 
+@@ -206,9 +228,7 @@
+ 		 */
+ 
+ 		s = splhigh();
+-		oscr = bus_space_read_4(sc->sc_iot, sc->sc_ioh, SAOST_CR);
+-		nextmatch = oscr + 10;
+-		bus_space_write_4(sc->sc_iot, sc->sc_ioh, SAOST_MR1, nextmatch);
++		nextmatch = saost_rearm(sc, SAOST_MR1);
+ 		splx(s);
+ 	}
+ 

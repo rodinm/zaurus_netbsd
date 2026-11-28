@@ -1,0 +1,10 @@
+# A game of the catalog (pda_games), see apps/pda/pda_games.c: key = value.
+# The data of one's own copy: master.dat, critter.dat and data/ of the CD,
+# into inbox/fallout1 on the card's FAT (moved to /games/fallout1 at boot).
+name    = Fallout
+info    = Interplay, 1997
+run     = /usr/libexec/fallout1
+dir     = /games/fallout1
+need    = /usr/pkg/bin/fallout1-ce /games/fallout1/master.dat|/games/fallout1/MASTER.DAT
+save    = /games/fallout1/data/savegame/[Ss][Ll][Oo][Tt]*
+missing = No data: put your Fallout CD files into inbox/fallout1 on the card

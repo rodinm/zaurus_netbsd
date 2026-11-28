@@ -1,0 +1,19 @@
+# Large or generated artifacts
+/build/
+/images/
+/downloads/
+/tools/
+
+# Upstream checkouts (pinned in third_party/README.md)
+/src/
+/third_party/*/
+
+.DS_Store
+__pycache__/
+*.pyc
+
+# Logs of long-running setup steps
+/*.log
+
+# Game data from the user's own copies (never commit)
+/gamedata/

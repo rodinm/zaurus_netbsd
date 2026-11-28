@@ -1,0 +1,330 @@
+--- a/src/game/cycle.cc
++++ b/src/game/cycle.cc
+@@ -215,6 +215,16 @@
+     unsigned char* palette = getSystemPalette();
+     unsigned int time = get_time();
+ 
++#ifdef __NetBSD__
++    // zaurus_os: at most 10 palette changes a second (each one draws the
++    // parts of the screen in those colours again, see showPaletteChange);
++    // the fastest cycle (monitors, 33 ms) goes at 100 ms then
++    static unsigned int last_change = 0;
++    if (elapsed_tocks(time, last_change) < 100) {
++        return;
++    }
++#endif
++
+     if (elapsed_tocks(time, last_cycle_slow) >= COLOR_CYCLE_PERIOD_SLOW * cycle_speed_factor) {
+         changed = true;
+         last_cycle_slow = time;
+@@ -324,6 +334,9 @@
+ 
+     if (changed) {
+         palette_set_entries(palette + 229 * 3, 229, 255);
++#ifdef __NetBSD__
++        last_change = time;
++#endif
+     }
+ }
+ 
+--- a/src/plib/gnw/svga.cc
++++ b/src/plib/gnw/svga.cc
+@@ -1,5 +1,7 @@
+ #include "plib/gnw/svga.h"
+ 
++#include <algorithm>
++
+ #include "plib/gnw/gnw.h"
+ #include "plib/gnw/grbuf.h"
+ #include "plib/gnw/mouse.h"
+@@ -24,6 +26,94 @@
+ 
+ // TODO: Remove once migration to update-render cycle is completed.
+ FpsLimiter sharedFpsLimiter;
++
++#ifdef __NetBSD__
++// zaurus_os: without a renderer the game draws into the window's own surface
++// (gSdlTextureSurface is then that surface): what changed since the last
++// renderPresent, the whole window when the list is full
++static SDL_Rect dirtyRects[64];
++static int dirtyCount = 0;
++static bool dirtyAll = false;
++
++void renderMarkDirty(const SDL_Rect* rect)
++{
++    if (rect == NULL || dirtyCount == SDL_arraysize(dirtyRects)) {
++        dirtyAll = true;
++    } else if (!dirtyAll) {
++        dirtyRects[dirtyCount++] = *rect;
++    }
++}
++
++// zaurus_os: on an 8-bit screen a palette change cost nothing, in 16 bits
++// every pixel of a changed colour has to be converted and written again.
++// Fallout cycles 27 colours (water, fire, monitors) up to 30 times a second,
++// and converting and showing the whole screen for each change took three
++// quarters of the SL-C860's CPU (SDL's Blit1to2 and the frame buffer
++// writes, profile 28.10.2026). Only bands of the screen that show a changed
++// colour are drawn again; a fade or a new palette (many colours) all of it.
++static void showPaletteChange(const SDL_Color* colors, int start, int count)
++{
++    SDL_Palette* palette = gSdlSurface->format->palette;
++    bool changed[256] = { false };
++    int changedCount = 0;
++
++    for (int index = 0; index < count; index++) {
++        const SDL_Color* old = &(palette->colors[start + index]);
++        if (old->r != colors[index].r || old->g != colors[index].g || old->b != colors[index].b) {
++            changed[start + index] = true;
++            changedCount++;
++        }
++    }
++
++    if (changedCount == 0) {
++        return;
++    }
++
++    SDL_SetPaletteColors(palette, colors, start, count);
++
++    if (changedCount > 64) {
++        SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
++        renderMarkDirty(NULL);
++        return;
++    }
++
++    const int bandHeight = 32;
++    int width = gSdlSurface->w;
++    int height = gSdlSurface->h;
++    for (int top = 0; top < height; top += bandHeight) {
++        int bottom = std::min(top + bandHeight, height);
++        int left = width;
++        int right = -1;
++        for (int y = top; y < bottom; y++) {
++            const unsigned char* row = (const unsigned char*)gSdlSurface->pixels + y * gSdlSurface->pitch;
++            int x = 0;
++            while (x < left && !changed[row[x]]) {
++                x++;
++            }
++            if (x == width) {
++                continue; // nothing of those colours in this row
++            }
++            if (x < left) {
++                left = x;
++            }
++            x = width - 1;
++            while (x > right && !changed[row[x]]) {
++                x--;
++            }
++            if (x > right) {
++                right = x;
++            }
++        }
++
++        if (right >= left) {
++            SDL_Rect srcRect = { left, top, right - left + 1, bottom - top };
++            SDL_Rect destRect = srcRect;
++            SDL_BlitSurface(gSdlSurface, &srcRect, gSdlTextureSurface, &destRect);
++            renderMarkDirty(&destRect);
++        }
++    }
++}
++#endif
+ 
+ // 0x4CB310
+ void GNW95_SetPaletteEntries(unsigned char* palette, int start, int count)
+@@ -40,8 +130,18 @@
+             }
+         }
+ 
++#ifdef __NetBSD__
++        if (gSdlRenderer == NULL) {
++            showPaletteChange(colors, start, count);
++            return;
++        }
++#endif
++
+         SDL_SetPaletteColors(gSdlSurface->format->palette, colors, start, count);
+         SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
++#ifdef __NetBSD__
++        renderMarkDirty(NULL);
++#endif
+     }
+ }
+ 
+@@ -58,8 +158,18 @@
+             colors[index].a = 255;
+         }
+ 
++#ifdef __NetBSD__
++        if (gSdlRenderer == NULL) {
++            showPaletteChange(colors, 0, 256);
++            return;
++        }
++#endif
++
+         SDL_SetPaletteColors(gSdlSurface->format->palette, colors, 0, 256);
+         SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
++#ifdef __NetBSD__
++        renderMarkDirty(NULL);
++#endif
+     }
+ }
+ 
+@@ -78,21 +188,38 @@
+     destRect.x = destX;
+     destRect.y = destY;
+     SDL_BlitSurface(gSdlSurface, &srcRect, gSdlTextureSurface, &destRect);
++#ifdef __NetBSD__
++    renderMarkDirty(&destRect);
++#endif
+ }
+ 
+ bool svga_init(VideoOptions* video_options)
+ {
++#ifndef __NetBSD__
+     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
++#endif
+ 
+     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+         return false;
+     }
+ 
++#ifdef __NetBSD__
++    // zaurus_os: X without GLX (Mesa cost 12 MB and seconds at every start on
++    // the SL-C860): SDL's software renderer, which with patches/sdl draws
++    // straight into the frame buffer; full screen without a mode switch (the
++    // wsfb X server has one mode)
++    Uint32 windowFlags = 0;
++
++    if (video_options->fullscreen) {
++        windowFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
++    }
++#else
+     Uint32 windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
+ 
+     if (video_options->fullscreen) {
+         windowFlags |= SDL_WINDOW_FULLSCREEN;
+     }
++#endif
+ 
+     gSdlWindow = SDL_CreateWindow(GNW95_title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+         video_options->width * video_options->scale,
+@@ -136,6 +263,13 @@
+ 
+     SDL_SetPaletteColors(gSdlSurface->format->palette, colors, 0, 256);
+ 
++#ifdef __NetBSD__
++    // zaurus_os: ctwm gives the keyboard to the window under the pointer, and
++    // the desktop's own windows take it: take it as our other games do
++    SDL_RaiseWindow(gSdlWindow);
++    SDL_SetWindowInputFocus(gSdlWindow);
++#endif
++
+     scr_size.ulx = 0;
+     scr_size.uly = 0;
+     scr_size.lrx = video_options->width - 1;
+@@ -174,6 +308,20 @@
+ 
+ static bool createRenderer(int width, int height)
+ {
++#ifdef __NetBSD__
++    // zaurus_os: no renderer when the window has the game's size: palette
++    // colours go straight into the window's surface (16 bits on the SL-C860,
++    // which patches/sdl writes into the frame buffer), and only the changed
++    // parts are shown; SDL's software renderer filled a 32-bit texture, copied
++    // and converted it again every frame, with soft-float scaling maths
++    SDL_Surface* windowSurface = SDL_GetWindowSurface(gSdlWindow);
++    if (windowSurface != NULL && windowSurface->w == width && windowSurface->h == height) {
++        gSdlTextureSurface = windowSurface;
++        dirtyAll = true;
++        return true;
++    }
++#endif
++
+     gSdlRenderer = SDL_CreateRenderer(gSdlWindow, -1, 0);
+     if (gSdlRenderer == NULL) {
+         return false;
+@@ -204,7 +352,10 @@
+ static void destroyRenderer()
+ {
+     if (gSdlTextureSurface != NULL) {
+-        SDL_FreeSurface(gSdlTextureSurface);
++        // zaurus_os: the window's own surface (no renderer) belongs to SDL
++        if (gSdlRenderer != NULL) {
++            SDL_FreeSurface(gSdlTextureSurface);
++        }
+         gSdlTextureSurface = NULL;
+     }
+ 
+@@ -227,6 +378,19 @@
+ 
+ void renderPresent()
+ {
++#ifdef __NetBSD__
++    if (gSdlRenderer == NULL) {
++        if (dirtyAll) {
++            SDL_UpdateWindowSurface(gSdlWindow);
++        } else if (dirtyCount != 0) {
++            SDL_UpdateWindowSurfaceRects(gSdlWindow, dirtyRects, dirtyCount);
++        }
++        dirtyCount = 0;
++        dirtyAll = false;
++        return;
++    }
++#endif
++
+     SDL_UpdateTexture(gSdlTexture, NULL, gSdlTextureSurface->pixels, gSdlTextureSurface->pitch);
+     SDL_RenderClear(gSdlRenderer);
+     SDL_RenderCopy(gSdlRenderer, gSdlTexture, NULL, NULL);
+--- a/src/plib/gnw/svga.h
++++ b/src/plib/gnw/svga.h
+@@ -29,6 +29,9 @@
+ int screenGetHeight();
+ void handleWindowSizeChanged();
+ void renderPresent();
++#ifdef __NetBSD__
++void renderMarkDirty(const SDL_Rect* rect);
++#endif
+ 
+ } // namespace fallout
+ 
+--- a/src/int/movie.cc
++++ b/src/int/movie.cc
+@@ -315,7 +315,14 @@
+ 
+     SDL_SetSurfacePalette(surface, gSdlSurface->format->palette);
+     SDL_BlitSurface(surface, &srcRect, gSdlSurface, &destRect);
++#ifdef __NetBSD__
++    // zaurus_os: only the movie's part of the screen changed
++    SDL_Rect movieRect = destRect;
++    SDL_BlitSurface(gSdlSurface, &movieRect, gSdlTextureSurface, &destRect);
++    renderMarkDirty(&destRect);
++#else
+     SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
++#endif
+     renderPresent();
+ }
+ 
+--- a/src/plib/gnw/gnw.cc
++++ b/src/plib/gnw/gnw.cc
+@@ -1,4 +1,6 @@
+ #include "plib/gnw/gnw.h"
++
++#include <stdio.h>
+ 
+ #include <algorithm>
+ 
+@@ -1319,6 +1321,13 @@
+ // 0x4C42B8
+ bool GNWSystemError(const char* text)
+ {
++    // zaurus_os: also on stderr, and no message box before SDL's video is up
++    // (SDL_CreateSystemCursor then dereferences the missing video device)
++    fprintf(stderr, "fallout: %s\n", text);
++    if (SDL_WasInit(SDL_INIT_VIDEO) == 0) {
++        return true;
++    }
++
+     SDL_Cursor* prev = SDL_GetCursor();
+     SDL_Cursor* cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+     SDL_SetCursor(cursor);

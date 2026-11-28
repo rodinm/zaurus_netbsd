@@ -1,0 +1,41 @@
+--- a/sys/arch/arm/xscale/pxa2x0_dmac.c
++++ b/sys/arch/arm/xscale/pxa2x0_dmac.c
+@@ -746,7 +746,17 @@
+ {
+ 	struct dmac_xfer_state *dxs;
+ 
+-	dxs = kmem_alloc(sizeof(*dxs), KM_SLEEP);
++	/*
++	 * zaurus_os: not started yet, so that aborting it does nothing.
++	 * Audio allocates a recording buffer it may never start and frees
++	 * it when its format changes ("audiocfg set"): the abort took the
++	 * uninitialised channel and queue for a transfer in progress and
++	 * crashed taking the peripheral's next transfer from an empty queue.
++	 */
++	dxs = kmem_zalloc(sizeof(*dxs), KM_SLEEP);
++	dxs->dxs_channel = DMAC_NO_CHANNEL;
++	dxs->dxs_queue = NULL;
++	SLIST_INIT(&dxs->dxs_descs);
+ 
+ 	return ((struct dmac_xfer *)dxs);
+ }
+@@ -948,9 +958,19 @@
+ 			sc->sc_free_descs++;
+ 		}
+ 
++		SLIST_INIT(&dxs->dxs_descs);
++
+ 		sc->sc_active[dxs->dxs_channel] = NULL;
+ 		dmac_free_channel(sc, DMAC_PRI(dxs->dxs_priority),
+ 		    dxs->dxs_channel);
++		/*
++		 * zaurus_os: no longer in progress, as a completed transfer
++		 * (dmac_channel_intr). Audio aborts a transfer twice when its
++		 * format changes (halt_output, then freem): the second abort
++		 * freed the channel and the descriptors again, and the DMA
++		 * controller's lists broke ("audiocfg set" crashed).
++		 */
++		dxs->dxs_channel = DMAC_NO_CHANNEL;
+ 
+ 		if (dxs->dxs_peripheral != DMAC_PERIPH_NONE)
+ 			dmac_reg_write(sc, DMAC_DRCMR(dxs->dxs_peripheral), 0);

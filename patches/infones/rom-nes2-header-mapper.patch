@@ -1,0 +1,14 @@
+--- a/src/InfoNES.cpp	2026-10-26 17:16:46
++++ b/src/InfoNES.cpp	2026-10-26 17:16:47
+@@ -380,7 +380,10 @@
+   for ( nIdx = 4; nIdx < 8 && NesHeader.byReserve[ nIdx ] == 0; ++nIdx )
+     ;
+ 
+-  if ( nIdx == 8 )
++  // Bytes 12-15 not zero mean a "dirty" old iNES header, whose byte 7 may be
++  // junk too - but not in NES 2.0 (byte 7 & 0x0c == 0x08), where byte 15 is
++  // the default expansion device (Mortal Kombat II Special: mapper 90, not 10)
++  if ( nIdx == 8 || ( NesHeader.byInfo2 & 0x0c ) == 0x08 )
+   {
+     // Mapper Number is 8bits
+     MapperNo |= ( NesHeader.byInfo2 & 0xf0 );

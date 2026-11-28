@@ -1,0 +1,13 @@
+--- a/hw/input/ads7846.c
++++ b/hw/input/ads7846.c
+@@ -107,6 +107,10 @@
+         s->input[3] = ADS_Z1POS(x, y);
+         s->input[4] = ADS_Z2POS(x, y);
+         s->input[5] = ADS_YPOS(x, y);
++    } else {
++        /* zaurus_os: no pressure once the pen is lifted: NetBSD's ztp(4)
++           reads Z1 to tell whether the pen is still down (a tap never ended) */
++        s->input[3] = 0;
+     }
+ 
+     if (s->pressure == !buttons_state) {

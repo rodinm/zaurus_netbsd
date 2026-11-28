@@ -1,0 +1,48 @@
+--- a/hw/timer/pxa2xx_timer.c
++++ b/hw/timer/pxa2xx_timer.c
+@@ -114,21 +114,27 @@
+     return s->flags & (1 << PXA2XX_TIMER_HAVE_TM4);
+ }
+ 
+-static void pxa2xx_timer_update(void *opaque, uint64_t now_qemu)
++/* Reschedule match timer i (all four if i < 0). */
++static void pxa2xx_timer_update_match(void *opaque, uint64_t now_qemu, int i)
+ {
+     PXA2xxTimerInfo *s = (PXA2xxTimerInfo *) opaque;
+-    int i;
++    int first = i < 0 ? 0 : i, last = i < 0 ? 3 : i;
+     uint32_t now_vm;
+     uint64_t new_qemu;
+ 
+     now_vm = s->clock +
+             muldiv64(now_qemu - s->lastload, s->freq, NANOSECONDS_PER_SECOND);
+ 
+-    for (i = 0; i < 4; i ++) {
++    for (i = first; i <= last; i ++) {
+         new_qemu = now_qemu + muldiv64((uint32_t) (s->timer[i].value - now_vm),
+                         NANOSECONDS_PER_SECOND, s->freq);
+         timer_mod(s->timer[i].qtimer, new_qemu);
+     }
++}
++
++static void pxa2xx_timer_update(void *opaque, uint64_t now_qemu)
++{
++    pxa2xx_timer_update_match(opaque, now_qemu, -1);
+ }
+ 
+ static void pxa2xx_timer_update4(void *opaque, uint64_t now_qemu, int n)
+@@ -284,7 +290,13 @@
+         /* fall through */
+     case OSMR0:
+         s->timer[tm].value = value;
+-        pxa2xx_timer_update(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++        /*
++         * Only this match: recomputing the others can push a match that is
++         * due but whose timer callback has not run yet a full counter wrap
++         * (2^32 ticks, ~19 min at 3.6864 MHz) into the future, so the guest
++         * loses e.g. its hardclock when it rewrites the statclock match.
++         */
++        pxa2xx_timer_update_match(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), tm);
+         break;
+     case OSMR11: tm ++;
+         /* fall through */

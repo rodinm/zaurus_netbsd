@@ -1,0 +1,17 @@
+--- a/sys/arch/zaurus/dev/w100.c	2026-10-25 20:37:16
++++ b/sys/arch/zaurus/dev/w100.c	2026-10-25 20:37:17
+@@ -501,7 +501,13 @@
+ 	    offset >= scr->rinfo.ri_stride * scr->rinfo.ri_height)
+ 		return -1;
+ 
+-	return arm_btop(W100_EXTMEM_ADDRESS + offset);
++	/*
++	 * zaurus_os: write-combining (bufferable, uncached). Without a flag
++	 * the frame buffer was mapped strongly ordered, so every store from
++	 * X waited for the slow bus to the W100: about 60 ms for one
++	 * 640x480 frame on the SL-C860.
++	 */
++	return arm_btop(W100_EXTMEM_ADDRESS + offset) | ARM_MMAP_WRITECOMBINE;
+ }
+ 
+ 

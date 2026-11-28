@@ -1,0 +1,23 @@
+--- a/src/movie_lib.cc
++++ b/src/movie_lib.cc
+@@ -99,7 +99,7 @@
+ 
+ static constexpr uint16_t loadUInt16LE(const uint8_t* b);
+ static constexpr uint32_t loadUInt32LE(const uint8_t* b);
+-static uint8_t getOffset(uint16_t v);
++static int getOffset(uint16_t v);
+ 
+ // 0x51EBD8
+ static int dword_51EBD8 = 0;
+@@ -2802,7 +2802,10 @@
+     return (b[3] << 24) | (b[2] << 16) | (b[1] << 8) | b[0];
+ }
+ 
+-uint8_t getOffset(uint16_t v)
++// zaurus_os: int, not uint8_t: the offset of a block in the frame (row * width
++// plus x) cut to 0..255 copied blocks moved up/down from the wrong place
++// (square artifacts all over the movies)
++int getOffset(uint16_t v)
+ {
+     return static_cast<int8_t>(v & 0xFF) + dword_51F018[v >> 8];
+ }

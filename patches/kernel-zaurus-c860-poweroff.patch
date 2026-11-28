@@ -1,0 +1,79 @@
+--- a/sys/arch/zaurus/zaurus/machdep.c
++++ b/sys/arch/zaurus/zaurus/machdep.c
+@@ -117,6 +117,7 @@
+ #include "ksyms.h"
+ 
+ #include "opt_kloader.h"
++#include "lcdctl.h"
+ #ifndef KLOADER_KERNEL_PATH
+ #define KLOADER_KERNEL_PATH	"/netbsd"
+ #endif
+@@ -165,11 +166,17 @@
+ #include <arm/xscale/pxa2x0_gpio.h>
+ 
+ #include <arm/sa11x0/sa11x0_ostvar.h>
++
++#if NLCDCTL > 0
++#include <dev/wscons/wsconsio.h>
++#include <zaurus/dev/lcdctlvar.h>
++#endif
+ 
+ #include <arch/zaurus/zaurus/zaurus_reg.h>
+ #include <arch/zaurus/zaurus/zaurus_var.h>
+ 
+ #include <zaurus/dev/scoopreg.h>
++#include <zaurus/dev/scoopvar.h>
+ #include <zaurus/dev/zlcdvar.h>
+ #include <zaurus/dev/w100lcdvar.h>
+ 
+@@ -404,6 +411,11 @@
+ 			zapm_poweroff();
+ 		}
+ #endif
++		/* zaurus_os: the Sharp boot loader powers off the SL-C860 */
++		if ((howto & RB_POWERDOWN) && ZAURUS_ISC860) {
++			printf("\nPowering off: the power key starts the Sharp ROM.\n");
++			zaurus_c860_poweroff();
++		}
+ 		printf("The operating system has halted.\n");
+ 		printf("Please press any key to reboot.\n\n");
+ 		cngetc();
+@@ -427,6 +439,28 @@
+ 	for (;;)
+ 		continue;
+ 	/*NOTREACHED*/
++}
++
++/*
++ * zaurus_os: power off the SL-C860 as Linux does (corgi.c, corgi_poweroff()):
++ * the green LED off tells the Sharp boot loader to halt, then a watchdog
++ * reset. The boot loader keeps the Zaurus off until the power key starts the
++ * Sharp ROM again; zaurus_restart() is that reset, hence "reboot" powering
++ * off too. Our own PXA255 sleep with nothing to resume, used before, did not
++ * come back: after an idle power-off on 3 November 2026 the power key did
++ * nothing, only taking the battery out did. Returns only if not on a C860.
++ */
++void
++zaurus_c860_poweroff(void)
++{
++
++	if (!ZAURUS_ISC860)
++		return;
++#if NLCDCTL > 0
++	lcdctl_onoff(false);		/* the backlight, until the reset */
++#endif
++	scoop_led_set(SCOOP_LED_GREEN, 0);
++	zaurus_restart();
+ }
+ 
+ /*
+--- a/sys/arch/zaurus/zaurus/zaurus_var.h
++++ b/sys/arch/zaurus/zaurus/zaurus_var.h
+@@ -48,6 +48,7 @@
+ extern int glass_console;
+ 
+ void zaurus_restart(void);
++void zaurus_c860_poweroff(void);	/* zaurus_os */
+ 
+ #endif	/* _KERNEL */
+ 

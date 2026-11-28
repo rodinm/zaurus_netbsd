@@ -1,0 +1,15 @@
+--- a/src/mapper/InfoNES_Mapper_090.cpp
++++ b/src/mapper/InfoNES_Mapper_090.cpp
+@@ -202,7 +202,11 @@
+       Map90_Prg_Bank_E000 = byData & 0x04;
+       Map90_Prg_Bank_Size = byData & 0x03;
+       Map90_Chr_Bank_Size = ( byData & 0x18 ) >> 3;
+-      Map90_Mirror_Mode = byData & 0x20;
++      /* zaurus_os: bit 5 (nametables from CHR ROM) belongs to mappers 209
++         and 211 of the same J.Y. Company boards; mapper 90 ignores it.
++         Mortal Kombat II sets it all the time and its fight scene showed
++         ROM pages instead of the nametables (black half of the screen). */
++      Map90_Mirror_Mode = 0;
+       
+       Map90_Sync_Prg_Banks();
+       Map90_Sync_Chr_Banks();

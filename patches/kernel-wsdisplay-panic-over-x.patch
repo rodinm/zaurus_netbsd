@@ -1,0 +1,22 @@
+--- a/sys/dev/wscons/wsdisplay.c
++++ b/sys/dev/wscons/wsdisplay.c
+@@ -2319,10 +2319,18 @@
+ 	if (!wsdisplay_console_initted)
+ 		return;
+ 
++	/*
++	 * zaurus_os: a panic is drawn over the X server's picture too. The
++	 * SL-C860's console is its screen, and under X a panic (DDB then
++	 * waits for keys with interrupts off) looked like a frozen picture
++	 * with a dead power key (03.11.2026). Now the message, the trace and
++	 * the db{0}> prompt show; "reboot" there turns the Zaurus off.
++	 */
+ 	if ((wsdisplay_console_device != NULL) &&
+ 	    (wsdisplay_console_device->sc_scr[0] != NULL) &&
+-	    (wsdisplay_console_device->sc_scr[0]->scr_flags & SCR_GRAPHICS))
++	    (wsdisplay_console_device->sc_scr[0]->scr_flags & SCR_GRAPHICS) &&
++	    panicstr == NULL)
+ 		return;
+ 
+ 	dc = &wsdisplay_console_conf;
+ 	(*dc->wsemul->output)(dc->wsemulcookie, &c, 1, 1);

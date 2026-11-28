@@ -1,0 +1,65 @@
+# zaurus_os — NetBSD 10.2 image for the Sharp Zaurus SL-C860.
+# Every step is a script in scripts/; each one skips work that is already done.
+#
+#   make            everything: QEMU, sources, sets, toolchain, sysroot, kernels, image
+#   make public     the image for publishing: no gamedata/, Freedoom, UTC
+#                   -> images/zaurus_cf_public.img (the home image stays as it is)
+#   make release    public image + kernel + sources -> build/release/<date>/ (VERSION=)
+#   make export     the tracked tree into a public git repository (build/public-repo)
+#   make test       all QEMU tests (3 tiers + unittest suite); PROFILE=public: of
+#                   the public image
+#   make run        boot the image in a QEMU window (serial console in this terminal)
+#   make diag       headless boot with screenshots -> build/diag/
+
+.PHONY: all qemu fetch src tools sysroot libs kernels image public release export test run diag clean
+
+all: image
+
+qemu:
+	./scripts/00_setup_qemu.sh
+
+fetch:
+	./scripts/01_fetch_netbsd.sh
+
+src:
+	./scripts/01_fetch_src.sh
+
+tools: src
+	./scripts/04_build_tools.sh
+
+sysroot: fetch
+	./scripts/04_make_sysroot.sh
+
+libs: tools sysroot
+	./scripts/04_build_libs.sh
+
+kernels: tools
+	./scripts/04_build_kernel.sh
+
+image: qemu fetch sysroot libs kernels
+	./scripts/02_create_image.sh
+
+public: qemu fetch sysroot libs kernels
+	PROFILE=public ./scripts/02_create_image.sh
+
+release: public
+	./scripts/07_release.sh
+
+export:
+	./scripts/07_export_public.sh
+
+test:
+	ZAURUS_PROFILE=$(PROFILE) python3 tests/deep_test_runner.py --all
+	ZAURUS_PROFILE=$(PROFILE) ./scripts/05_test_boot.sh
+
+run:
+	./scripts/03_run_qemu.sh
+
+diag:
+	./scripts/diag_boot.sh
+
+# Build outputs only; downloads, sources, the toolchain and QEMU stay.
+clean:
+	rm -rf build/rootfs build/obj/apps build/obj/doom build/fat build/diag build/kernels build/.extracted_*
+	rm -rf build/public build/release
+	rm -f images/zaurus_cf.img images/zaurus_cf_public.img

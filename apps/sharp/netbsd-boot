@@ -1,0 +1,67 @@
+#!/bin/sh
+# netbsd-boot — start NetBSD from the CF card, from the Sharp firmware (Linux 2.4,
+# Qtopia), without a terminal. Installed by netbsd-boot.ipk (launcher icon),
+# netbsd-boot-now.ipk (runs once right after installing) and, as
+# netbsd-autoboot, by netbsd-autoboot.ipk: /etc/rc.d/rc5.d/S07netbsd runs it at
+# every start of the Sharp ROM right after the CF card service (S06pcmcia),
+# before network, USB and Qtopia; it does nothing without our card or when the
+# card has a file NOAUTO.
+#
+# Needs root for insmod: the launcher runs it as the Qtopia user, so it re-runs
+# itself through su (root has no password in the Sharp firmware); the ipk
+# post-install script already runs as root.
+# zboot reads its "press a key" prompt from stdin: with /dev/null the countdown
+# ends at once and it boots the default hd0a:netbsd.
+
+SELF=/home/QtPalmtop/bin/${0##*/}	# Qtopia starts it by name, su needs the path
+LOG=/tmp/netbsd-boot.log
+
+uid=$(id -u 2>/dev/null)
+if [ "${uid}" != "0" ]; then
+	echo "netbsd-boot: uid ${uid:-?}, re-running through su" > "${LOG}"
+	su -c "${SELF}" root < /dev/null >> "${LOG}" 2>&1
+	echo "netbsd-boot: su returned $? (not root?)" >> "${LOG}"
+	for d in /mnt/cf /mnt/card; do
+		[ -d "${d}/logs" ] && cp "${LOG}" "${d}/logs/netbsd-boot.log" && sync
+	done
+	exit 1
+fi
+
+if [ "${0##*/}" = netbsd-autoboot ]; then
+	# cardmgr (S06pcmcia) mounts the card in the background: wait for it,
+	# but not when the slot is empty (the Sharp ROM then starts at once)
+	i=0
+	while [ ${i} -lt 10 ] && [ ! -f /mnt/cf/zboot ]; do
+		grep -q 'Socket 0: empty' /var/lib/pcmcia/stab /var/run/stab 2>/dev/null && break
+		sleep 1
+		i=$((i + 1))
+	done
+fi
+
+SRC=""
+for d in /mnt/cf /mnt/card; do
+	if [ -f "${d}/zboot" ] && [ -f "${d}/zbsdmod.o" ]; then
+		SRC=${d}
+		break
+	fi
+done
+OUT=/dev/null
+[ -n "${SRC}" ] && [ -d "${SRC}/logs" ] && OUT="${SRC}/logs/netbsd-boot.log"
+read up idle < /proc/uptime		# Sharp boot time, for the NetBSD boot timing
+{
+	echo "netbsd-boot: $(date) uptime ${up} s uid $(id -u) zboot from ${SRC:-nowhere}"
+	cat "${LOG}" 2>/dev/null
+} > "${OUT}"
+[ -n "${SRC}" ] || exit 1
+if [ "${0##*/}" = netbsd-autoboot ] && [ -f "${SRC}/NOAUTO" ]; then
+	echo "netbsd-boot: ${SRC}/NOAUTO present, staying in the Sharp ROM" >> "${OUT}"
+	exit 0
+fi
+
+# zbsdmod.o is built for the C3000 kernel (2.4.20), the C860 runs 2.4.18: insmod -f
+# the FAT partition may be mounted noexec: run zboot from /tmp
+cp "${SRC}/zboot" "${SRC}/zbsdmod.o" /tmp/ && chmod 755 /tmp/zboot || exit 1
+grep -q zbsdmod /proc/modules 2>/dev/null || insmod -f /tmp/zbsdmod.o >> "${OUT}" 2>&1
+echo "netbsd-boot: starting zboot" >> "${OUT}"
+sync
+cd /tmp && exec ./zboot < /dev/null >> "${OUT}" 2>&1
