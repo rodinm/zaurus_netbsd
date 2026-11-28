@@ -25,10 +25,10 @@ and a music player.
 | Desktop (`pda_home`) | Game Catalog (`pda_games`) |
 |---|---|
 | ![Desktop](docs/screenshots/desktop.png) | ![Game Catalog](docs/screenshots/games.png) |
-| **NES (`InfoNES`)** | **Doom (`doomgeneric`)** |
-| ![NES](docs/screenshots/nes.png) | ![Doom](docs/screenshots/doom.png) |
-| **Fallout 1 (`Fallout CE`)** | **Files (`nnn`)** |
-| ![Fallout 1](docs/screenshots/fallout.png) | ![Files](docs/screenshots/files.png) |
+| **NES (`InfoNES`) on SL-C860** | **Doom (`doomgeneric`)** |
+| ![NES on SL-C860](docs/screenshots/nes.jpg) | ![Doom](docs/screenshots/doom.png) |
+| **Fallout 1 (`Fallout CE`)** | |
+| ![Fallout 1](docs/screenshots/fallout.png) | |
 
 ## Status
 

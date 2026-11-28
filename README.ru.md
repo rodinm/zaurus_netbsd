@@ -22,10 +22,10 @@
 | Рабочий стол (`pda_home`) | Каталог игр (`pda_games`) |
 |---|---|
 | ![Рабочий стол](docs/screenshots/desktop.png) | ![Каталог игр](docs/screenshots/games.png) |
-| **NES (`InfoNES`)** | **Doom (`doomgeneric`)** |
-| ![NES](docs/screenshots/nes.png) | ![Doom](docs/screenshots/doom.png) |
-| **Fallout 1 (`Fallout CE`)** | **Файлы (`nnn`)** |
-| ![Fallout 1](docs/screenshots/fallout.png) | ![Файлы](docs/screenshots/files.png) |
+| **NES (`InfoNES`) на SL-C860** | **Doom (`doomgeneric`)** |
+| ![NES на SL-C860](docs/screenshots/nes.jpg) | ![Doom](docs/screenshots/doom.png) |
+| **Fallout 1 (`Fallout CE`)** | |
+| ![Fallout 1](docs/screenshots/fallout.png) | |
 
 ## Состояние
 
