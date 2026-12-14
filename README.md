@@ -1,22 +1,30 @@
 # zaurus_os — NetBSD 10.2 for the Sharp Zaurus SL-C860
 
-[Русская версия](README.ru.md)
+[Русская версия](README.ru.md) · [Download the image](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Boot guide](docs/HARDWARE_BOOT.md) · [User guide](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.en.md)
 
-A CompactFlash card image that turns the **Sharp Zaurus SL-C860** (2002/2003: Intel
-PXA255 at 400 MHz, 64 MB RAM, 640×480 VGA screen on an ATI Imageon W100) into a small
-NetBSD 10.2 handheld. It boots from the stock Sharp firmware, with no reflashing,
-and brings up its own touch-friendly desktop with games, a file manager, a terminal
-and a music player.
+Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger CompactFlash card. The original Sharp firmware stays in NAND. Use the keyboard for a tabbed terminal, or fold the screen into tablet mode to browse files and draw with the stylus.
 
-- NetBSD 10.2 (earmv5), kernel built from source with patches for the C860's
-  keyboard, power button, battery/charging, screen modes, tablet hinge, and sound
-- X11 desktop `pda_home`: six cards, works with keyboard and stylus, and switches
-  to a 2×3 portrait layout in tablet mode
-- Games: Doom (`doomgeneric`; Freedoom in the public image), NES (`InfoNES` +
-  `nes-accurate` fallback), Fallout 1 (`Fallout CE`; you supply the game data)
-- Streaming MP3/WAV player, Settings, battery/charging monitor, per-boot logs on FAT
-- System updates (`inbox/update/`) and game import (`inbox/`) without rewriting the card
-- Built on macOS from NetBSD release sources, verified in QEMU (`-M spitz`)
+**PXA255 · 400 MHz · 64 MB RAM · 640×480 · ATI Imageon W100**
+
+## Screenshots
+
+| **Home** | **Sketch** |
+|---|---|
+| ![Six application cards with volume and brightness controls](docs/screenshots/desktop.png) | ![A sailboat and mountains drawn with the pen tool](docs/screenshots/sketch.png) |
+| **Files** | **Terminal** |
+| ![Stylus browser showing the games directory](docs/screenshots/files.png) | ![Two ksh tabs and a list of Tab completions](docs/screenshots/terminal.png) |
+| **Games** | **Settings** |
+| ![Freedoom, the NES test ROM and entries that need game data](docs/screenshots/games.png) | ![Clock, brightness, volume and battery settings](docs/screenshots/settings.png) |
+
+Captured at 640×480 in QEMU with the public **v20261214** build. Click any screenshot for the full-size view.
+
+- **Sketch** — press **D** or tap Sketch. Choose a pen colour and width, undo a stroke, or save a BMP in `Sketches/` on the FAT partition.
+- **Terminal** — **Tab** completes commands and paths. **Ctrl+T** opens a tab. **Ctrl+N** and **Ctrl+P** switch tabs.
+- **Power** — **B** shows battery statistics. **R** reopens the last supported app after a clean shutdown.
+
+**What can I play?** The public image includes Freedoom: Phase 1. The NES entry `retro_zaurus.nes` is a diagnostic ROM. A solid orange screen is possible, and there is no gameplay. Press **Q** to return to the catalog. Copy your own `.nes` files to `inbox/` on the FAT partition and reboot.
+
+[Earlier NES photo on the SL-C860](docs/screenshots/nes.jpg) · [Doom](docs/screenshots/doom.png) · [Fallout 1](docs/screenshots/fallout.png). These examples use separately supplied game data.
 
 ## What's Implemented
 
@@ -32,9 +40,9 @@ and a music player.
   - `zaudio` (WM8731) 44.1 kHz audio with `pxa2x0_dmac_abort_xfer` fix.
 - **Desktop, Apps & Power Saving:**
   - `pda_home` (X11/wsfb + `ctwm`) with 6 cards: Games (`pda_games` with `.game` descriptors,
-    favourites and recent list), Music (`pda_player` streaming MP3/WAV), Terminal, Files
-    (`nnn` 4.9), Settings (`pda_settings` for clock, time zone, brightness, idle timeouts),
-    and Status (battery, charging, volume, brightness).
+    favourites and recent list), Music (`pda_player` streaming MP3/WAV), Terminal
+    (tmux tabs and ksh completion), Files (stylus browser and `nnn` 4.9),
+    Settings and Power with shutdown confirmation.
   - `pda_idle` daemon for backlight dimming/off and idle auto-shutdown.
 - **Games & Graphics Performance:**
   - Direct W100 framebuffer output for SDL 1.2 and SDL 2 (`SDL_zaurusfb.c`), writing only
@@ -55,16 +63,6 @@ and a music player.
   - Per-boot diagnostics on FAT (`logs/NNNN-date/`), atomic updates via `inbox/update/`
     (with 5 backups and `inbox/rollback`), and game/save import via `inbox/`.
 
-## Screenshots
-
-| Desktop (`pda_home`) | Game Catalog (`pda_games`) |
-|---|---|
-| ![Desktop](docs/screenshots/desktop.png) | ![Game Catalog](docs/screenshots/games.png) |
-| **NES (`InfoNES`) on SL-C860** | **Doom (`doomgeneric`)** |
-| ![NES on SL-C860](docs/screenshots/nes.jpg) | ![Doom](docs/screenshots/doom.png) |
-| **Fallout 1 (`Fallout CE`)** | |
-| ![Fallout 1](docs/screenshots/fallout.png) | |
-
 ## Status
 
 A hobby project. It runs on the author's own C860 and is used there. Many parts were
@@ -80,7 +78,7 @@ PXA270, other screen and keyboard).
 | Fallout 1 | runs, slow (swaps with 64 MB) | works |
 | Music player, settings, battery/charging status | written, not yet checked on the device | works |
 | Power off (through the Sharp boot loader), tablet mode | written, not yet checked on the device | works (simulated) |
-| Suspend/resume | **no**: a PXA255 sleep that wakes up does not exist yet | — |
+| Suspend to RAM | Experimental, unverified on C860 and disabled in the public image | [Separate kernel tests](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/STR.md) |
 | A hang in Settings while changing the hour quickly | seen once on the device, cause unknown | not reproduced |
 
 Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -92,7 +90,7 @@ sources. Write the image to a CF card of 2 GB or more (it grows to
 the whole card on first boot):
 
 ```bash
-xz -dc zaurus_cf_public-<version>.img.xz | sudo dd of=/dev/rdiskN bs=1m
+xz -dc zaurus_cf_public-20261214.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ```
 
 Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
@@ -113,17 +111,15 @@ Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
 
 On the **first boot**, NetBSD expands to the full CF card and powers off; power on again
 to enable the FFS WAPBL journal. Full details and checklist: [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md).
-User guide: [docs/GUIDE.en.md](docs/GUIDE.en.md).
+User guide: [docs/GUIDE.en.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.en.md).
 
 Your own game data goes into `inbox/` on the card's FAT partition, readable on any
 computer: `doom1.wad`, `*.nes`, Fallout's `master.dat`, `critter.dat` and `data/` in
 `inbox/fallout1/`. NetBSD picks them up at the next boot.
 
-## Turning the public image into a full setup
+## Adding games and music
 
-The public image ships without commercial game data and defaults to UTC, using
-Freedoom for Doom and a single test ROM for NES. You can turn it into a full
-setup in two ways:
+The public image uses UTC and includes no commercial game data. You can add your files in two ways.
 
 1. **Without rebuilding (via the card's FAT partition `ZAURUS`):**
    Mount the CF card on any computer and copy your files to the FAT partition:
@@ -145,6 +141,8 @@ setup in two ways:
    This builds `images/zaurus_cf.img` with all your game data preinstalled.
 
 ## Building
+
+For the build shown above, start from the [v20261214 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v20261214).
 
 Needs macOS with the Xcode Command Line Tools, a few Homebrew packages for QEMU, and
 a **case-sensitive volume** outside iCloud (NetBSD's sources do not build on a
@@ -186,7 +184,7 @@ There are two builds of the same system:
 | | `make` / `make image` | `make public` |
 |---|---|---|
 | Image | `images/zaurus_cf.img` | `images/zaurus_cf_public.img` |
-| Game data | from `gamedata/` (never committed): NES ROMs, Fallout, `doom1.wad` | none; Freedoom for Doom |
+| Game data | from `gamedata/` (never committed): NES ROMs, Fallout, `doom1.wad` | Freedoom and an NES test ROM |
 | Time zone | Europe/Moscow | UTC |
 | Root file system | `build/rootfs` (kept between builds) | `build/public/rootfs` (made from scratch) |
 
