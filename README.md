@@ -32,9 +32,9 @@ and a music player.
   - `zaudio` (WM8731) 44.1 kHz audio with `pxa2x0_dmac_abort_xfer` fix.
 - **Desktop, Apps & Power Saving:**
   - `pda_home` (X11/wsfb + `ctwm`) with 6 cards: Games (`pda_games` with `.game` descriptors,
-    favourites and recent list), Music (`pda_player` streaming MP3/WAV), Terminal, Files
-    (`nnn` 4.9), Settings (`pda_settings` for clock, time zone, brightness, idle timeouts),
-    and Status (battery, charging, volume, brightness).
+    favourites and recent list), Music (`pda_player` streaming MP3/WAV), Terminal
+    (tmux tabs and ksh completion), Files (stylus browser and `nnn` 4.9),
+    Settings and Power with shutdown confirmation.
   - `pda_idle` daemon for backlight dimming/off and idle auto-shutdown.
 - **Games & Graphics Performance:**
   - Direct W100 framebuffer output for SDL 1.2 and SDL 2 (`SDL_zaurusfb.c`), writing only

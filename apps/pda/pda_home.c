@@ -41,6 +41,7 @@
 #include <X11/keysym.h>
 
 #include "ui.h"
+#include "session.h"
 #include "pda_dev.h"
 
 static Display *g_dpy = NULL;
@@ -60,20 +61,55 @@ typedef struct {
     const char *num;
     const char *title;
     const char *desc;
-    const char *sub;
     uint16_t accent_col;
 } Card;
 
 static Card cards[N_CARDS] = {
-    { 0, 0, 0, 0, "[1]", "GAMES", "Doom, Fallout, NES", "Saves: /games/saves", 0 },
-    { 0, 0, 0, 0, "[2]", "FILES", "nnn file manager", "? help, q quit", 0 },
-    { 0, 0, 0, 0, "[3]", "TERMINAL", "Root shell (xterm)", "exit closes it", 0 },
-    { 0, 0, 0, 0, "[4]", "AUDIO & MEDIA", "Music and chiptunes", "WAV/MP3 player", 0 },
-    { 0, 0, 0, 0, "[5]", "SETTINGS", "", "", 0 },
-    { 0, 0, 0, 0, "[6]", "POWER OFF", "Safe shutdown", "Or hold power 1 s", 0 },
+    { 0, 0, 0, 0, "1", "Games", "Library & saves", 0 },
+    { 0, 0, 0, 0, "2", "Files", "Storage & folders", 0 },
+    { 0, 0, 0, 0, "3", "Terminal", "", 0 },
+    { 0, 0, 0, 0, "4", "Music", "Tracks & playback", 0 },
+    { 0, 0, 0, 0, "5", "Settings", "", 0 },
+    { 0, 0, 0, 0, "6", "Power", "Shut down safely", 0 },
+};
+
+static int confirm_power;
+static int term_size = 1;
+#define TERM_SIZE_FILE "/var/db/pda_term_size"
+
+static void set_term_size(int size) {
+    FILE *f = fopen(TERM_SIZE_FILE ".new", "w");
+    term_size = size;
+    if (f) {
+        int ok = fprintf(f, "%d\n", size) > 0;
+        if (fclose(f) == 0 && ok)
+            rename(TERM_SIZE_FILE ".new", TERM_SIZE_FILE);
+    }
+}
+
+/* 16 x 12 pixel icons, drawn at 3x on both layouts. */
+static const uint16_t icons[N_CARDS][12] = {
+    {0,0x3c3c,0x7ffe,0xeff7,0xc7eb,0x83df,0xc7bf,0xeff7,0xf81f,0xf00f,0x6006},
+    {0,0x7c00,0xfe00,0xffff,0x8001,0xbffd,0xffff,0xffff,0xffff,0xffff,0x7ffe},
+    {0xffff,0x8001,0x8001,0x9001,0x8801,0x8401,0x8801,0x91f1,0x8001,0x8001,0x8001,0xffff},
+    {0x003e,0x03fe,0x0ffe,0x0fc6,0x0c06,0x0c06,0x0c3e,0x0c7e,0x7c3c,0xfc00,0xfc00,0x7800},
+    {0},
+    {0x0180,0x0180,0x0990,0x1998,0x318c,0x318c,0x300c,0x300c,0x1818,0x0c30,0x07e0}
 };
 
 static int selected = 0;
+static int resume_action = -1, restoring;
+
+/* A saved session is a card number, not a command to run at boot. */
+static void load_session(void) {
+    FILE *f = fopen(SAVED_SESSION, "r");
+    int app, tabs;
+    if (!f) return;
+    if (fscanf(f, "%d %d", &app, &tabs) == 2 && app >= 0 && app < 5 &&
+        tabs >= 1 && tabs <= 8)
+        selected = resume_action = app;
+    fclose(f);
+}
 
 /* ---- portrait (tablet position, canvas and turning in ui.h) ---- */
 
@@ -209,7 +245,7 @@ static void status_text(char *buf, size_t len) {
 
     if (st.batt >= 0) snprintf(b, sizeof(b), "%d%%", st.batt);
     if (st.vol >= 0) snprintf(v, sizeof(v), "%d%%", st.vol * 100 / 255);
-    snprintf(buf, len, "%02d:%02d  Bat %s%s  Vol %s", st.min / 60, st.min % 60, b,
+    snprintf(buf, len, "Bat %s%s   Vol %s", b,
         st.ac != 1 ? "" : st.chg == 1 ? " chg" : " AC", v);
 }
 
@@ -249,37 +285,28 @@ static int status_button(int x, int y, int *row) {
 
 static void render_dashboard(void) {
     /* Palette */
-    uint16_t c_bg      = rgb(15, 23, 42);    /* Slate-900 */
-    uint16_t c_card_bg = rgb(30, 41, 59);    /* Slate-800 */
-    uint16_t c_card_sel= rgb(45, 60, 85);    /* Lighter slate for selected */
-    uint16_t c_border  = rgb(51, 65, 85);    /* Slate-700 */
-    uint16_t c_text    = rgb(248, 250, 252); /* Bright white */
-    uint16_t c_dim     = rgb(148, 163, 184); /* Dim text */
+    uint16_t c_bg      = UI_BG;    /* Slate-900 */
+    uint16_t c_card_bg = UI_PANEL;    /* Slate-800 */
+    uint16_t c_card_sel= UI_FOCUS;    /* Lighter slate for selected */
+    uint16_t c_border  = UI_BORDER;    /* Slate-700 */
+    uint16_t c_text    = UI_TEXT; /* Bright white */
+    uint16_t c_dim     = UI_MUTED; /* Dim text */
     char buf[48];
 
-    cards[0].accent_col = rgb(249, 115, 22);  /* Vibrant Orange */
-    cards[1].accent_col = rgb(234, 179, 8);   /* Amber */
-    cards[2].accent_col = rgb(56, 189, 248);  /* Cyan */
-    cards[3].accent_col = rgb(16, 185, 129);  /* Emerald */
-    cards[4].accent_col = rgb(167, 139, 250); /* Violet */
+    for (int i = 0; i < N_CARDS - 1; i++)
+        cards[i].accent_col = i < 2 ? UI_ACCENT : UI_MINT;
     cards[5].accent_col = rgb(244, 63, 94);   /* Rose Red */
 
     /* 1. Background */
     fill_rect(0, 0, ui_w, ui_h, c_bg);
 
     /* 2. Top Header (portrait: no room for the system line) */
-    fill_rect(0, 0, ui_w, 46, rgb(20, 28, 48));
-    fill_rect(16, 10, 180, 26, rgb(194, 65, 12)); /* Orange Badge */
-    draw_string(24, 15, "SHARP ZAURUS SL-C860", rgb(255, 255, 255), 1);
-
-    if (!portrait) {
-        draw_string(210, 12, "NetBSD 10.2", rgb(56, 189, 248), 1);
-        draw_string(210, 26, "XScale PXA255 / 64MB", c_dim, 1);
-    }
-
+    ui_header(portrait ? "" : "Home  /  SL-C860");
     status_text(buf, sizeof(buf));
-    draw_string(ui_w - 16 - 8 * (int)strlen(buf), 15, buf, rgb(16, 185, 129), 1);
-    fill_rect(0, 46, ui_w, 2, rgb(30, 41, 59));
+    draw_string(ui_w - 120 - 8 * (int)strlen(buf), 16, buf, UI_MINT, 1);
+    snprintf(buf, sizeof(buf), "%02d:%02d", st.min / 60, st.min % 60);
+    draw_string(ui_w - 100, 8, buf, c_text, 2);
+
 
     /* 3. Cards */
     for (int i = 0; i < N_CARDS; i++) {
@@ -287,15 +314,12 @@ static void render_dashboard(void) {
         int is_sel = (i == selected);
 
         fill_rect(c->x, c->y, c->w, c->h, is_sel ? c_card_sel : c_card_bg);
-        fill_rect(c->x, c->y, c->w, 6, is_sel ? c->accent_col : rgb(70, 85, 110));
-        draw_rect(c->x, c->y, c->w, c->h, is_sel ? 2 : 1, is_sel ? c->accent_col : c_border);
-
-        /* number tag and title */
-        fill_rect(c->x + 12, c->y + 16, 32, 20, is_sel ? c->accent_col : rgb(51, 65, 85));
-        draw_string(c->x + 16, c->y + 18, c->num, is_sel ? rgb(0, 0, 0) : c_text, 1);
-        draw_string(c->x + 54, c->y + 18, c->title, is_sel ? rgb(255, 255, 255) : rgb(226, 232, 240), 1);
+        draw_rect(c->x, c->y, c->w, c->h, is_sel ? 3 : 1, is_sel ? UI_ACCENT : c_border);
+        fill_rect(c->x + 12, c->y + 12, 22, 22, is_sel ? UI_ACCENT : c_bg);
+        draw_string(c->x + 19, c->y + 15, c->num, is_sel ? c_bg : c->accent_col, 1);
 
         if (i == SETTINGS_CARD) {
+            draw_string(c->x + 44, c->y + 8, c->title, c_text, 2);
             if (st.batt >= 0)
                 snprintf(buf, sizeof(buf), "Battery %d%%%s", st.batt, power_text());
             else
@@ -306,34 +330,50 @@ static void render_dashboard(void) {
             continue;
         }
 
-        draw_string(c->x + 12, c->y + 56, c->desc, c_text, 1);
-        draw_string(c->x + 12, c->y + 80, c->sub, c_dim, 1);
-
-        /* Action indicator (portrait: the OK key beside the screen) */
-        if (is_sel) {
-            fill_rect(c->x + 12, c->y + c->h - 36, c->w - 24, 22, c->accent_col);
-            draw_string(c->x + 26, c->y + c->h - 33, portrait ? ">>  OK / TAP  <<" : ">> ENTER / TAP <<",
-                        rgb(0, 0, 0), 1);
+        int mid = c->x + c->w / 2;
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 16; x++)
+                if (icons[i][y] & (0x8000 >> x))
+                    fill_rect(mid - 24 + x * 3, c->y + 31 + y * 3, 3, 3, c->accent_col);
+        draw_string(mid - 8 * (int)strlen(c->title), c->y + 79, c->title, c_text, 2);
+        if (i == 2) {
+            const char *sizes[] = {"7x14", "9x18", "10x20"};
+            for (int j = 0; j < 3; j++) {
+                int x = mid - 81 + j * 54;
+                fill_rect(x, c->y + 124, 52, 32, j == term_size ? c->accent_col : c_bg);
+                draw_string(x + 26 - 4 * (int)strlen(sizes[j]), c->y + 132,
+                            sizes[j], j == term_size ? c_bg : c_text, 1);
+            }
         } else {
-            draw_rect(c->x + 12, c->y + c->h - 36, c->w - 24, 22, 1, rgb(70, 85, 110));
-            if (portrait)
-                snprintf(buf, sizeof(buf), "Tap to open");
-            else
-                snprintf(buf, sizeof(buf), "Key %c or tap", c->num[1]);
-            draw_string(c->x + 18, c->y + c->h - 33, buf, c_dim, 1);
+            draw_string(mid - 4 * (int)strlen(c->desc), c->y + 132, c->desc, c_dim, 1);
         }
     }
 
     /* 4. Bottom Navigation Bar */
-    fill_rect(0, ui_h - 35, ui_w, 35, rgb(20, 28, 48));
-    fill_rect(0, ui_h - 36, ui_w, 1, rgb(51, 65, 85));
+    ui_footer(ui_h - 36);
+    int sketch_x = portrait ? 210 : 300;
+    draw_rect(sketch_x, ui_h - 33, 108, 30, 1, UI_MINT);
+    draw_string(sketch_x + 18, ui_h - 25, "D  Sketch", UI_MINT, 1);
     if (portrait) {
-        draw_string(16, ui_h - 25, "Jog: choose  OK: open", rgb(56, 189, 248), 1);
-        draw_rect(FLIP_X, FLIP_Y, FLIP_W, FLIP_H, 1, rgb(56, 189, 248));
-        draw_string(FLIP_X + 12, FLIP_Y + 5, "TURN 180", rgb(56, 189, 248), 1);
+        draw_string(16, ui_h - 25, "Jog: choose  OK: open", UI_MUTED, 1);
+        draw_rect(FLIP_X, FLIP_Y, FLIP_W, FLIP_H, 1, UI_MUTED);
+        draw_string(FLIP_X + 12, FLIP_Y + 5, "TURN 180", UI_MUTED, 1);
     } else {
-        draw_string(16, ui_h - 25, "[1-6] Open  Fn+1/2 Volume  Fn+3/4 Light  Power key: screen off",
-                    rgb(56, 189, 248), 1);
+        draw_string(16, ui_h - 25, "1-6  Open    T  Font    B  Battery", UI_MUTED, 1);
+        if (resume_action >= 0) {
+            snprintf(buf, sizeof(buf), "R  Restore %s", cards[resume_action].title);
+            draw_string(ui_w - 204, ui_h - 25, buf, UI_MINT, 1);
+        }
+    }
+    if (confirm_power) {
+        int x = ui_w / 2, y = ui_h / 2;
+        fill_rect(x - 192, y - 76, 384, 152, c_bg);
+        draw_rect(x - 192, y - 76, 384, 152, 2, cards[5].accent_col);
+        draw_string(x - 136, y - 52, "Shut down Zaurus?", c_text, 2);
+        fill_rect(x - 168, y + 8, 156, 44, c_card_sel);
+        draw_string(x - 130, y + 22, "Q   Cancel", c_text, 1);
+        fill_rect(x + 12, y + 8, 156, 44, cards[5].accent_col);
+        draw_string(x + 38, y + 22, "Y   Shut down", c_bg, 1);
     }
 }
 
@@ -351,22 +391,34 @@ static void show(int x, int y, int w, int h) {
 static void launch_app(int action) {
     pid_t pid;
 
+    if (action == 5 && !confirm_power) {
+        confirm_power = 1;
+        return;
+    }
+    confirm_power = 0;
+    if (action < 5) {
+        char key[2] = { '0' + action, 0 };
+        session_put("app", key);
+    }
     pid = fork();
     if (pid == 0) {
-        if (action == 0) {
+        if (restoring) setenv("PDA_RESTORE", "1", 1);
+        if (action == 7) {
+            execl("/usr/bin/pda_draw", "pda_draw", (char *)NULL);
+        } else if (action == 6) {
+            execl("/usr/bin/pda-term", "pda-term", "-title", "Battery", "-e",
+                  "/bin/sh", "-c", "pda-power; echo; echo 'Enter  Back'; read answer", NULL);
+        } else if (action == 0) {
             /* Game catalog: Doom, NES ROMs from /games/roms */
             execl("/usr/bin/pda_games", "pda_games", (char *)NULL);
         } else if (action == 1) {
-            /* File manager: bookmarks with b, then the letter */
-            setenv("NNN_BMS", "g:/games;r:/games/roms;s:/games/saves;e:/exchange;h:/root", 1);
-            execlp("xterm", "xterm", "-fn", "8x16", "-geometry", "80x28+0+0", "-title", "Files",
-                   "-bg", "black", "-fg", "white", "-e", "/usr/pkg/bin/nnn", "/games", NULL);
+            setenv("NNN_BMS", "g:/games;r:/games/roms;s:/games/saves;e:/exchange;d:/sd;h:/root", 1);
+            execl("/usr/bin/pda_files", "pda_files", NULL);
         } else if (action == 2) {
-            execlp("xterm", "xterm", "-fn", "8x16", "-geometry", "80x28+0+0", "-title", "Zaurus Shell",
-                   "-bg", "black", "-fg", "white", NULL);
+            execl("/usr/bin/pda-term", "pda-term", NULL);
         } else if (action == 3) {
-            execlp("xterm", "xterm", "-fn", "8x16", "-geometry", "80x28+0+0", "-title", "Audio & Media",
-                   "-bg", "black", "-fg", "white", "-e", "sh", "/usr/bin/media_menu.sh", NULL);
+            execl("/usr/bin/pda-term", "pda-term", "-title", "Audio & Media",
+                  "-e", "sh", "/usr/bin/media_menu.sh", NULL);
         } else if (action == SETTINGS_CARD) {
             execl("/usr/bin/pda_settings", "pda_settings", (char *)NULL);
         } else if (action == 5) {
@@ -412,6 +464,13 @@ static int card_at(int x, int y) {
 }
 
 int main(void) {
+    FILE *prefs = fopen(TERM_SIZE_FILE, "r");
+    if (prefs) {
+        int size = fgetc(prefs);
+        if (size >= '0' && size <= '2')
+            term_size = size - '0';
+        fclose(prefs);
+    }
     char *disp_env = getenv("DISPLAY");
     if (!disp_env || !*disp_env) {
         fprintf(stderr, "Error: DISPLAY environment variable not set. Run startx first.\n");
@@ -472,6 +531,7 @@ int main(void) {
     read_status();
     load_flip();
     set_portrait(0);
+    load_session();
     check_position(1);
     show(0, 0, ui_w, ui_h);
     XSync(g_dpy, False);
@@ -490,12 +550,14 @@ int main(void) {
         if (!XPending(g_dpy)) {
             fd_set fds;
             struct timeval tv = { 0, 500000 };
+            if (read_position() == POS_CLOSED) tv = (struct timeval){ 1, 0 };
 
             FD_ZERO(&fds);
             FD_SET(ConnectionNumber(g_dpy), &fds);
             if (select(ConnectionNumber(g_dpy) + 1, &fds, NULL, NULL, &tv) == 0) {
                 PdaStatus old = st;
 
+                if (read_position() == POS_CLOSED) continue;
                 if (check_position(0)) {
                     show(0, 0, ui_w, ui_h);
                     continue;
@@ -517,6 +579,27 @@ int main(void) {
 
         if (ev.type == Expose) {
             need_redraw = 1;
+        } else if (confirm_power) {
+            if (ev.type == KeyPress) {
+                KeySym k = XLookupKeysym(&ev.xkey, 0);
+                if (k == XK_y)
+                    launch_app(5);
+                else if (k == XK_q || k == XK_Escape || k == XK_Left || k == XK_n)
+                    confirm_power = 0;
+            } else if (ev.type == ButtonPress) {
+                int x = ev.xbutton.x, y = ev.xbutton.y;
+                if (portrait)
+                    to_portrait(x, y, &x, &y);
+                x -= ui_w / 2;
+                y -= ui_h / 2;
+                if (y >= 8 && y < 52) {
+                    if (x >= 12 && x < 168)
+                        launch_app(5);
+                    else if (x >= -168 && x < -12)
+                        confirm_power = 0;
+                }
+            }
+            need_redraw = !confirm_power;
         } else if (ev.type == MotionNotify) {
             int mx = ev.xmotion.x, my = ev.xmotion.y, i;
             if (portrait)
@@ -531,10 +614,20 @@ int main(void) {
             if (portrait)
                 to_portrait(bx, by, &bx, &by);
             i = card_at(bx, by);
-            if (portrait && bx >= FLIP_X && bx < FLIP_X + FLIP_W &&
+            int sketch_x = portrait ? 210 : 300;
+            if (by >= ui_h - 36 && bx >= sketch_x && bx < sketch_x + 108) {
+                launch_app(7);
+                need_redraw = 1;
+            } else if (portrait && bx >= FLIP_X && bx < FLIP_X + FLIP_W &&
                 by >= FLIP_Y && by < FLIP_Y + FLIP_H) {
                 flip = !flip;
                 save_flip();
+                need_redraw = 1;
+            } else if (i == 2 && by >= cards[i].y + 120) {
+                int x = bx - cards[i].x - cards[i].w / 2 + 81;
+                if (x >= 0 && x < 162 && by < cards[i].y + 160)
+                    set_term_size(x / 54);
+                selected = i;
                 need_redraw = 1;
             } else if (i == SETTINGS_CARD && (d = status_button(bx, by, &row)) != 0) {
                 if (row == 0)
@@ -564,7 +657,23 @@ int main(void) {
             }
         } else if (ev.type == KeyPress) {
             KeySym k = XLookupKeysym(&ev.xkey, 0);
-            if (k >= XK_1 && k <= XK_6) {
+            if (k == XK_d) {
+                launch_app(7);
+                need_redraw = 1;
+            } else if (k == XK_b) {
+                launch_app(6);
+                need_redraw = 1;
+            } else if (k == XK_r && resume_action >= 0) {
+                selected = resume_action;
+                restoring = 1;
+                launch_app(selected);
+                restoring = 0;
+                need_redraw = 1;
+            } else if (k == XK_t) {
+                selected = 2;
+                set_term_size((term_size + 1) % 3);
+                need_redraw = 1;
+            } else if (k >= XK_1 && k <= XK_6) {
                 selected = (int)(k - XK_1);
                 launch_app(selected);
                 need_redraw = 1;

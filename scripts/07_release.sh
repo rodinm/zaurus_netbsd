@@ -26,7 +26,20 @@ IMG="${ROOT_DIR}/images/zaurus_cf_public.img"
 ROOTFS="${ROOT_DIR}/build/public/rootfs"
 FAT="${ROOT_DIR}/build/public/fat"
 KERNEL="${ROOT_DIR}/build/kernels/netbsd-ZAURUS_C860"
-OUT="${ROOT_DIR}/build/release/${VERSION}"
+case "$VERSION" in
+    [a-zA-Z0-9]*) ;;
+    *) echo "VERSION must start with a letter or digit" >&2; exit 1 ;;
+esac
+case "$VERSION" in
+    *[!a-zA-Z0-9._-]*) echo "Invalid VERSION" >&2; exit 1 ;;
+esac
+DEST="${ROOT_DIR}/build/release/${VERSION}"
+[ ! -e "$DEST" ] || { echo "Release exists: $DEST (choose another VERSION)" >&2; exit 1; }
+if [ -n "$(git -C "${ROOT_DIR}" status --porcelain)" ]; then
+    echo "Commit or set aside changes before packaging HEAD" >&2
+    exit 1
+fi
+REV=$(git -C "$ROOT_DIR" rev-parse HEAD)
 
 for f in "${IMG}" "${KERNEL}"; do
     [ -f "${f}" ] || { echo "Error: ${f} missing, run make public"; exit 1; }
@@ -80,8 +93,16 @@ if bad:
 print("ok: no game data")
 EOF
 
-mkdir -p "${OUT}"
-rm -f "${OUT}"/*
+cmp "$KERNEL" "$ROOTFS/netbsd"
+cmp "$KERNEL" "$FAT/netbsd"
+mkdir -p "$ROOT_DIR/build/release"
+WORK=$(mktemp -d "$ROOT_DIR/build/release/.candidate.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+OUT="$WORK/out"
+mkdir "$OUT"
+# Verify the image we will compress, not an earlier build with the same name.
+HASH=$(shasum -a 256 "$IMG")
+make -C "$ROOT_DIR" test-policy test-transfers test-power test PROFILE=public
 
 # --- 2. image and kernel ---------------------------------------------------------
 echo "=== Compressing the image (xz) ==="
@@ -90,14 +111,10 @@ gzip -9 -c "${KERNEL}" > "${OUT}/netbsd-ZAURUS_C860-${VERSION}.gz"
 
 # --- 3. sources --------------------------------------------------------------------
 echo "=== Sources ==="
-if [ -n "$(git -C "${ROOT_DIR}" status --porcelain --untracked-files=no)" ]; then
-    echo "Warning: uncommitted changes; the sources are HEAD ($(git -C "${ROOT_DIR}" rev-parse --short HEAD)), without them"
-fi
-SRC_WORK="${ROOT_DIR}/build/release/.sources-${VERSION}"
-rm -rf "${SRC_WORK}"
+SRC_WORK="$WORK/sources"
 NAME="zaurus_os-${VERSION}"
 mkdir -p "${SRC_WORK}/${NAME}/upstream"
-git -C "${ROOT_DIR}" archive --format=tar --prefix="${NAME}/" HEAD | tar -x -C "${SRC_WORK}"
+git -C "${ROOT_DIR}" archive --format=tar --prefix="${NAME}/" "$REV" | tar -x -C "${SRC_WORK}"
 cp "${ROOT_DIR}"/downloads/libs/*.tar.gz "${SRC_WORK}/${NAME}/upstream/"
 DOOMGENERIC_COMMIT=$(git -C "${ROOT_DIR}/third_party/doomgeneric" rev-parse --short HEAD)
 git -C "${ROOT_DIR}/third_party/doomgeneric" archive --format=tar.gz \
@@ -125,7 +142,7 @@ cat > "${OUT}/RELEASE_NOTES.md" << EOF
 
 NetBSD 10.2 for the Sharp Zaurus SL-C860, the public image: no commercial game
 data; Doom comes with Freedoom: Phase 1. Time zone UTC (change it in Settings).
-Built from $(git -C "${ROOT_DIR}" rev-parse --short HEAD) of the repository.
+Built from ${REV} of the repository.
 
 | File | What it is |
 |---|---|
@@ -145,5 +162,13 @@ partition. Licences: LICENSE.txt and THIRD_PARTY.md there.
 EOF
 (cd "${OUT}" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
 
-echo "=== Release ${VERSION}: ${OUT} ==="
-ls -lh "${OUT}"
+(cd "$OUT" && shasum -a 256 -c SHA256SUMS)
+xz -dc "$OUT/zaurus_cf_public-$VERSION.img.xz" | cmp - "$IMG"
+gzip -dc "$OUT/netbsd-ZAURUS_C860-$VERSION.gz" | cmp - "$KERNEL"
+tar -tzf "$OUT/$NAME-sources.tar.gz" >/dev/null
+[ "$HASH" = "$(shasum -a 256 "$IMG")" ] || { echo "Image changed during tests"; exit 1; }
+[ "$REV" = "$(git -C "$ROOT_DIR" rev-parse HEAD)" ] || exit 1
+[ ! -e "$DEST" ] || exit 1
+mv "$OUT" "$DEST"
+echo "=== Release ${VERSION}: ${DEST} ==="
+ls -lh "$DEST"

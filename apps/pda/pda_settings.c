@@ -40,22 +40,24 @@
 #define BAR_H      48
 
 enum { IT_YEAR, IT_MON, IT_DAY, IT_HOUR, IT_MIN,      /* the date and time spinners */
-       IT_ZONE, IT_LIGHT, IT_VOL, IT_DIM, IT_OFF, IT_POWER, N_ITEMS };
+       IT_ZONE, IT_LIGHT, IT_VOL, IT_DIM, IT_OFF, IT_POWER, IT_ECO, N_ITEMS };
 #define N_SPIN 5
+#define N_IDLE (N_ITEMS - IT_DIM)
 #define N_ROWS (N_ITEMS - N_SPIN)
 
 static const char *row_label[N_ROWS] = {
-    "Time zone", "Brightness", "Volume", "Dim screen after", "Screen off after", "Power off after",
+    "Time zone", "Brightness", "Volume", "Dim screen after", "Screen off after", "Power off after", "Battery Eco",
 };
 
 /* pda_idle.conf: the choices of each timeout, seconds (0 never) */
-static const char *idle_key[3] = { "dim_after", "backlight_off_after", "poweroff_after" };
-static const long idle_choice[3][7] = {
+static const char *idle_key[N_IDLE] = { "dim_after", "backlight_off_after", "poweroff_after", "battery_eco" };
+static const long idle_choice[N_IDLE][7] = {
     { 0, 15, 30, 60, 120, 300, -1 },
     { 0, 60, 120, 300, 600, 1800, -1 },
     { 0, 300, 600, 900, 1800, 3600, -1 },
+    { 0, 1, -1 },
 };
-static long idle_val[3] = { 30, 120, 900 };             /* pda_idle's defaults */
+static long idle_val[N_IDLE] = { 30, 120, 900, 0 };             /* pda_idle's defaults */
 
 /* time zones offered (those not in zoneinfo are left out) */
 static const char *zone_list[] = {
@@ -98,7 +100,7 @@ static void layout(void) {
     spin_x0 = (ui_w - (N_SPIN * SPIN_W + (N_SPIN - 1) * SPIN_GAP)) / 2;
     spin_y = 78;
     rows_y = portrait ? 214 : 196;
-    row_h = portrait ? 56 : 39;
+    row_h = (ui_h - BAR_H - rows_y) / N_ROWS;
     ctrl_x = ui_w - 16 - CTRL_W;
     bar_y = ui_h - BAR_H;
 }
@@ -177,6 +179,8 @@ static void apply_time(void) {
     if (!edit_pending)
         return;
     edit_pending = 0;
+    if (edit_delta == 0)
+        return;
     tv.tv_sec = time(NULL) + edit_delta;
     tv.tv_usec = 0;
     if (settimeofday(&tv, NULL) == -1)
@@ -193,7 +197,7 @@ static double since_edit(void) {
 
 /* one step of a date or time field; it wraps round within its own range */
 static void change_time(int item, int d) {
-    time_t now = shown_time(), t;
+    time_t base = time(NULL), now = base + (edit_pending ? edit_delta : 0), t;
     struct tm tm = *localtime(&now);
     int year = tm.tm_year + 1900;
 
@@ -211,7 +215,7 @@ static void change_time(int item, int d) {
     tm.tm_isdst = -1;
     if ((t = mktime(&tm)) == (time_t)-1)
         return;
-    edit_delta = t - time(NULL);
+    edit_delta = t - base;
     edit_pending = 1;
     clock_gettime(CLOCK_MONOTONIC, &edit_at);
     message[0] = '\0';
@@ -226,18 +230,18 @@ static void read_idle(void) {
         return;
     while (fgets(line, sizeof(line), f) != NULL)
         if (sscanf(line, " %63[a-z_] = %ld", key, &v) == 2)
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < N_IDLE; i++)
                 if (strcmp(key, idle_key[i]) == 0)
                     idle_val[i] = v;
     fclose(f);
 }
 
-/* pda_idle.conf with the three timeouts replaced (other lines kept), then
+/* pda_idle.conf with the idle settings replaced (other lines kept), then
  * pda_idle reads it again */
 static void write_idle(void) {
     FILE *in = fopen(IDLE_CONF, "r"), *out = fopen(IDLE_CONF ".new", "w");
     char line[256], key[64];
-    int done[3] = { 0, 0, 0 };
+    int done[N_IDLE] = { 0 };
 
     if (out == NULL) {
         snprintf(message, sizeof(message), "Cannot write " IDLE_CONF ": %s", strerror(errno));
@@ -246,18 +250,18 @@ static void write_idle(void) {
         return;
     }
     while (in != NULL && fgets(line, sizeof(line), in) != NULL) {
-        int i = 3;
+        int i = N_IDLE;
         if (sscanf(line, " %63[a-z_] =", key) == 1)
-            for (i = 0; i < 3 && strcmp(key, idle_key[i]) != 0; i++)
+            for (i = 0; i < N_IDLE && strcmp(key, idle_key[i]) != 0; i++)
                 ;
-        if (i < 3) {
+        if (i < N_IDLE) {
             fprintf(out, "%-19s = %ld\n", idle_key[i], idle_val[i]);
             done[i] = 1;
         } else {
             fputs(line, out);
         }
     }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < N_IDLE; i++)
         if (!done[i])
             fprintf(out, "%-19s = %ld\n", idle_key[i], idle_val[i]);
     if (in)
@@ -329,13 +333,13 @@ static void arrow(int x, int y, int up, uint16_t col) {
 }
 
 static void render(void) {
-    uint16_t c_bg     = rgb(15, 23, 42);
-    uint16_t c_row    = rgb(30, 41, 59);
-    uint16_t c_sel    = rgb(45, 60, 85);
-    uint16_t c_border = rgb(51, 65, 85);
-    uint16_t c_text   = rgb(248, 250, 252);
-    uint16_t c_dim    = rgb(148, 163, 184);
-    uint16_t c_violet = rgb(167, 139, 250);
+    uint16_t c_bg     = UI_BG;
+    uint16_t c_row    = UI_PANEL;
+    uint16_t c_sel    = UI_FOCUS;
+    uint16_t c_border = UI_BORDER;
+    uint16_t c_text   = UI_TEXT;
+    uint16_t c_dim    = UI_MUTED;
+    uint16_t c_accent = UI_MINT;
     time_t now = shown_time();
     struct tm tm = *localtime(&now);
     int val[N_SPIN] = { tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min };
@@ -344,29 +348,27 @@ static void render(void) {
     fill_rect(0, 0, ui_w, ui_h, c_bg);
 
     /* header */
-    fill_rect(0, 0, ui_w, 46, rgb(20, 28, 48));
-    fill_rect(16, 10, 92, 26, c_violet);
-    draw_string(24, 15, "SETTINGS", rgb(0, 0, 0), 1);
+    ui_header("Settings");
     strftime(buf, sizeof(buf), "%a %d %b, %H:%M:%S %Z", &tm);
-    draw_string(ui_w - 16 - 8 * (int)strlen(buf), 15, buf, rgb(16, 185, 129), 1);
-    fill_rect(0, 46, ui_w, 2, c_row);
+    draw_string(ui_w - 16 - 8 * (int)strlen(buf), 15, buf, UI_MINT, 1);
+
 
     /* date and time: year - month - day   hour : minute */
     draw_string(16, 56, "Date and time", c_dim, 1);
     for (int i = 0; i < N_SPIN; i++) {
         int x = spin_x(i), sel = selected == i;
-        uint16_t acc = sel ? c_violet : c_border;
+        uint16_t acc = sel ? c_accent : c_border;
 
         fill_rect(x, spin_y, SPIN_W, ARROW_H, sel ? c_sel : c_row);
         draw_rect(x, spin_y, SPIN_W, ARROW_H, 1, acc);
-        arrow(x + SPIN_W / 2, spin_y + 9, 1, sel ? c_violet : c_dim);
+        arrow(x + SPIN_W / 2, spin_y + 9, 1, sel ? c_accent : c_dim);
         fill_rect(x, spin_y + ARROW_H + 4, SPIN_W, 40, sel ? c_sel : c_row);
         draw_rect(x, spin_y + ARROW_H + 4, SPIN_W, 40, sel ? 2 : 1, acc);
         snprintf(buf, sizeof(buf), i == 0 ? "%04d" : "%02d", val[i]);
         center(x, SPIN_W, spin_y + ARROW_H + 8, buf, c_text, 2);
         fill_rect(x, spin_y + ARROW_H + 48, SPIN_W, ARROW_H, sel ? c_sel : c_row);
         draw_rect(x, spin_y + ARROW_H + 48, SPIN_W, ARROW_H, 1, acc);
-        arrow(x + SPIN_W / 2, spin_y + ARROW_H + 57, 0, sel ? c_violet : c_dim);
+        arrow(x + SPIN_W / 2, spin_y + ARROW_H + 57, 0, sel ? c_accent : c_dim);
         if (i > 0)
             center(x - SPIN_GAP, SPIN_GAP, spin_y + ARROW_H + 16, i == 3 ? " " : i == 4 ? ":" : "-",
                    c_dim, 1);
@@ -374,13 +376,13 @@ static void render(void) {
 
     /* the rows: label at the left, - value + at the right */
     for (int r = 0; r < N_ROWS; r++) {
-        int item = N_SPIN + r, y = row_y(r), sel = selected == item, h = row_h - 6;
-        uint16_t acc = sel ? c_violet : c_border;
+        int item = N_SPIN + r, y = row_y(r), sel = selected == item, h = row_h - 4;
+        uint16_t acc = sel ? c_accent : c_border;
         int bw = CTRL_W - 2 * (BTN + 6), bx = ctrl_x + BTN + 6;
 
         fill_rect(8, y, ui_w - 16, h, sel ? c_sel : c_bg);
         if (sel)
-            draw_rect(8, y, ui_w - 16, h, 1, c_violet);
+            draw_rect(8, y, ui_w - 16, h, 1, c_accent);
         draw_string(16, y + (h - 16) / 2, row_label[r], sel ? c_text : c_dim, 1);
         draw_rect(ctrl_x, y + (h - 28) / 2, BTN, 28, 1, acc);
         center(ctrl_x, BTN, y + (h - 16) / 2, "-", c_text, 1);
@@ -391,13 +393,15 @@ static void render(void) {
                 hi = item == IT_VOL ? 255 : light_max;
             draw_rect(bx, y + (h - 20) / 2, bw, 20, 1, c_dim);
             if (v >= lo && hi > lo)
-                fill_rect(bx + 2, y + (h - 16) / 2, (bw - 4) * (v - lo) / (hi - lo), 16, c_violet);
+                fill_rect(bx + 2, y + (h - 16) / 2, (bw - 4) * (v - lo) / (hi - lo), 16, c_accent);
             else
                 center(bx, bw, y + (h - 16) / 2, "--", c_dim, 1);
             continue;
         }
         if (item == IT_ZONE)
             snprintf(buf, sizeof(buf), "%.22s", zones[zone]);
+        else if (item == IT_ECO)
+            snprintf(buf, sizeof(buf), "%s", idle_val[IT_ECO - IT_DIM] ? "On (15s / 60s)" : "Off");
         else
             idle_text(idle_val[item - IT_DIM], buf, sizeof(buf));
         center(bx, bw, y + (h - 16) / 2, buf, c_text, 1);
@@ -405,9 +409,8 @@ static void render(void) {
 
     /* bottom bar: BACK and a hint, or what went wrong */
     fill_rect(0, bar_y - 1, ui_w, 1, c_border);
-    fill_rect(0, bar_y, ui_w, BAR_H, rgb(20, 28, 48));
-    draw_rect(6, bar_y + 6, 148, BAR_H - 12, 1, rgb(244, 63, 94));
-    center(6, 148, bar_y + 16, portrait ? "BACK" : "BACK [Esc]", rgb(244, 63, 94), 1);
+    ui_footer(bar_y);
+    ui_button(0, bar_y, 160, BAR_H, portrait ? "Back" : "Back [Q]", 0);
     if (message[0])
         snprintf(buf, sizeof(buf), "%.*s", (ui_w - 178) / 8, message);
     else
@@ -528,6 +531,8 @@ int main(void) {
         if (!XPending(g_dpy)) {
             fd_set fds;
             struct timeval tv = { 0, 250000 };
+            if (!edit_pending && read_position() == POS_CLOSED)
+                tv = (struct timeval){ 1, 0 };
 
             FD_ZERO(&fds);
             FD_SET(ConnectionNumber(g_dpy), &fds);
@@ -535,7 +540,8 @@ int main(void) {
                 if (edit_pending && since_edit() >= 1.5) {
                     apply_time();
                     show();
-                } else if (check_position())
+                } else if (read_position() == POS_CLOSED) continue;
+                else if (check_position())
                     show();
                 else if (time(NULL) != shown) {
                     shown = time(NULL);

@@ -1,0 +1,38 @@
+#!/bin/sh
+# All three profiles leave room for the 5-pixel internal border at 640x480.
+size=1
+if [ -r /var/db/pda_term_size ]; then
+    read -r size </var/db/pda_term_size || size=1
+fi
+case $size in
+    0) font=pda7; bold=pda7b; geometry=90x33 ;;
+    2) font=pda10; bold=pda10; geometry=63x23 ;;
+    *) font=pda9; bold=pda9b; geometry=70x26 ;;
+esac
+export LC_CTYPE=en_US.UTF-8
+if [ "$#" -eq 0 ]; then
+    # Older CF images only have the two MAKEDEV ipty pairs. Add missing
+    # devices for root's tabs without replacing a live terminal.
+    if [ ! -c /dev/ttyp9 ] && ! mount | grep -q ' on /dev/pts '; then
+        for n in 2 3 4 5 6 7 8 9; do
+            [ -c /dev/ptyp$n ] || /sbin/mknod -m 600 /dev/ptyp$n c 6 "$n"
+            [ -c /dev/ttyp$n ] || /sbin/mknod -m 600 /dev/ttyp$n c 7 "$n"
+        done
+    fi
+    set -- -title 'Zaurus Shell' -e /usr/bin/tmux -2 -u -L pda -f /etc/pda-tmux.conf new-session -A -s shell
+    if [ -n "${PDA_RESTORE:-}" ] && [ -r /var/db/pda-session ] &&
+        ! tmux -L pda has-session -t shell 2>/dev/null; then
+        read -r app tabs < /var/db/pda-session
+        case $tabs in [2-8])
+            while [ "$tabs" -gt 1 ]; do
+                set -- "$@" ';' new-window
+                tabs=$((tabs - 1))
+            done ;;
+        esac
+    fi
+fi
+exec /usr/X11R7/bin/xterm -u8 -fn "$font" -fb "$bold" -geometry "$geometry+0+0" \
+    -b 5 -bw 0 -sl 1000 -bg '#0b1726' -fg '#e2edf5' -cr '#6de4cc' \
+    -xrm 'XTerm*color3: #ff8018' -xrm 'XTerm*color6: #6de4cc' \
+    -xrm 'XTerm*color4: #73adff' -xrm 'XTerm*color8: #99b3c9' \
+    -xrm 'XTerm*color12: #94caff' -xrm 'XTerm*color14: #6de4cc' "$@"

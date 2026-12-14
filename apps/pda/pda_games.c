@@ -29,6 +29,9 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <signal.h>
+#include <sys/event.h>
 #include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -349,14 +352,14 @@ static void draw_status(const char *s, uint16_t col) {
 }
 
 static void render(void) {
-    uint16_t c_bg     = rgb(15, 23, 42);
-    uint16_t c_row    = rgb(30, 41, 59);
-    uint16_t c_sel    = rgb(45, 60, 85);
-    uint16_t c_border = rgb(51, 65, 85);
-    uint16_t c_text   = rgb(248, 250, 252);
-    uint16_t c_dim    = rgb(148, 163, 184);
+    uint16_t c_bg     = UI_BG;
+    uint16_t c_row    = UI_PANEL;
+    uint16_t c_sel    = UI_FOCUS;
+    uint16_t c_border = UI_BORDER;
+    uint16_t c_text   = UI_TEXT;
+    uint16_t c_dim    = UI_MUTED;
     uint16_t c_grey   = rgb(100, 116, 139);
-    uint16_t c_orange = rgb(249, 115, 22);
+    uint16_t c_orange = UI_ACCENT;
     uint16_t c_cyan   = rgb(56, 189, 248);
     uint16_t c_green  = rgb(16, 185, 129);
     int row_w = ui_w - 44, chars = (row_w - 70 - (ui_w - 160 > 400 ? 160 : 112)) / 8;
@@ -365,17 +368,14 @@ static void render(void) {
     fill_rect(0, 0, ui_w, ui_h, c_bg);
 
     /* header */
-    fill_rect(0, 0, ui_w, 46, rgb(20, 28, 48));
-    fill_rect(16, 10, 132, 26, rgb(194, 65, 12));
-    draw_string(24, 15, "GAME CATALOG", rgb(255, 255, 255), 1);
-    snprintf(buf, sizeof(buf), "%d game%s", n_games, n_games == 1 ? "" : "s");
-    draw_string(166, 15, buf, c_cyan, 1);
+    snprintf(buf, sizeof(buf), "Games  /  %d title%s", n_games, n_games == 1 ? "" : "s");
+    ui_header(buf);
     if (n_games > rows) {
         snprintf(buf, sizeof(buf), "%d-%d of %d", top + 1,
                  top + rows < n_games ? top + rows : n_games, n_games);
         draw_string(ui_w - 16 - 8 * (int)strlen(buf), 15, buf, c_dim, 1);
     }
-    fill_rect(0, 46, ui_w, 2, c_row);
+
 
     if (n_games == 0) {
         draw_string(40, 120, "No games found.", c_text, 2);
@@ -434,17 +434,13 @@ static void render(void) {
 
     /* touch buttons */
     static const char *labels[2][4] = {
-        { "BACK [Esc]", "PAGE UP", "PAGE DOWN", "PLAY [Enter]" },
-        { "BACK", "PAGE UP", "PAGE DOWN", "PLAY" },
+        { "Back [Q]", "Page up", "Page down", "Play [Enter]" },
+        { "Back", "Page up", "Page down", "Play" },
     };
     fill_rect(0, bar_y - 1, ui_w, 1, c_border);
-    fill_rect(0, bar_y, ui_w, ui_h - bar_y, rgb(20, 28, 48));
+    ui_footer(bar_y);
     for (int i = 0; i < 4; i++) {
-        const char *l = labels[portrait][i];
-        int x = i * btn_w;
-        uint16_t col = i == 3 ? c_green : i == 0 ? rgb(244, 63, 94) : c_cyan;
-        draw_rect(x + 6, bar_y + 6, btn_w - 12, ui_h - bar_y - 12, 1, col);
-        draw_string(x + (btn_w - 8 * (int)strlen(l)) / 2, bar_y + 16, l, col, 1);
+        ui_button(i * btn_w, bar_y, btn_w, ui_h - bar_y, labels[portrait][i], i == 3);
     }
 }
 
@@ -476,6 +472,8 @@ static int run(const Game *g, const char *nes_bin) {
 
     pid = fork();
     if (pid == 0) {
+        /* A separate group includes any launcher, game and helper processes. */
+        if (setpgid(0, 0) < 0) _exit(126);
         int fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (fd >= 0) {
             dup2(fd, 1);
@@ -509,8 +507,36 @@ static int run(const Game *g, const char *nes_bin) {
     }
     if (pid < 0)
         return -1;
-    while (waitpid(pid, &status, 0) == -1)
-        ;
+    /* Only signal our own unreaped child's group. The catalog, X server
+     * and music player are outside it. A failed sensor read resumes play. */
+    int paused = 0, queue = kqueue();
+    struct kevent ev;
+    if (queue >= 0) {
+        EV_SET(&ev, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+        if (kevent(queue, &ev, 1, NULL, 0, NULL) < 0) {
+            close(queue);
+            queue = -1;
+        }
+    }
+    for (;;) {
+        pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) break;
+        if (done < 0) {
+            if (errno == EINTR) continue;
+            status = -1;
+            break;
+        }
+        int closed = read_position() == POS_CLOSED;
+        if (paused != closed && kill(-pid, closed ? SIGSTOP : SIGCONT) == 0) {
+            paused = closed;
+            fprintf(stderr, "pda_games: lid %s, group %d %s\n",
+                    closed ? "closed" : "open", (int)pid, paused ? "paused" : "resumed");
+        }
+        struct timespec timeout = { 1, 0 };
+        if (queue < 0 || kevent(queue, NULL, 0, &ev, 1, &timeout) < 0)
+            usleep(250000);
+    }
+    if (queue >= 0) close(queue);
     return status;
 }
 
@@ -603,6 +629,7 @@ int main(void) {
         if (!XPending(g_dpy)) {
             fd_set fds;
             struct timeval tv = { 0, 500000 };
+            if (read_position() == POS_CLOSED) tv = (struct timeval){ 1, 0 };
 
             FD_ZERO(&fds);
             FD_SET(ConnectionNumber(g_dpy), &fds);

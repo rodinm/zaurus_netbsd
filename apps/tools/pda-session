@@ -1,0 +1,27 @@
+#!/bin/sh
+# Save a launch target, never commands, process images or terminal contents.
+set -eu
+umask 077
+dir=/tmp/pda-state
+file=/var/db/pda-session
+case ${1-} in
+    clear) rm -f "$file"; exit ;;
+    show) cat "$file"; exit ;;
+    save) ;;
+    *) echo 'Usage: pda-session save|show|clear' >&2; exit 2 ;;
+esac
+[ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -f %u:%Lp "$dir")" = 0:700 ] || exit 1
+read -r app < "$dir/app" || exit 1
+case "$app" in [0-4]) ;; *) exit 1 ;; esac
+tabs=1
+if [ "$app" = 2 ]; then
+    tabs=$(timeout 3 tmux -L pda list-windows -t shell -F '#I' 2>/dev/null | awk 'END {print NR}')
+    [ "$tabs" -gt 0 ] || tabs=1
+    [ "$tabs" -le 8 ] || tabs=8
+fi
+folder=/games
+if [ "$app" = 1 ] && [ -f "$dir/folder" ]; then
+    IFS= read -r folder < "$dir/folder" || folder=/games
+fi
+printf '%s %s\n%s\n' "$app" "$tabs" "$folder" > "$file.new"
+mv -f "$file.new" "$file"

@@ -1,0 +1,4 @@
+include "arch/zaurus/conf/ZAURUS_C860"
+no ident
+ident "ZAURUS_C860_STR"
+options STR_BOXER

@@ -3,6 +3,7 @@ Test suite for validating NetBSD 10.2 bootability and hardware recognition on Sh
 """
 
 import os
+import struct
 import re
 import unittest
 from pathlib import Path
@@ -13,12 +14,19 @@ from tests import profile
 class TestZaurusQemuBoot(unittest.TestCase):
     """Automated integration tests for NetBSD / Zaurus QEMU image."""
 
-    def wav_written_since(self, size_before):
-        """Bytes of guest sound QEMU recorded since its WAV file had size_before. QEMU's
-        wav backend recreates the file whenever the codec voice is opened again, so a
-        smaller file means everything in it is new."""
-        size = os.path.getsize(self.vm.audio_wav)
-        return size - size_before if size >= size_before else size
+    def recorded_pcm(self):
+        # QEMU's WAV backend writes a fixed 44-byte header and finalizes
+        # its lengths only on close. Read the samples even while it runs.
+        data = Path(self.vm.audio_wav).read_bytes()
+        self.assertEqual(data[:4], b"RIFF")
+        self.assertEqual(data[36:40], b"data")
+        return data[44:]
+
+    def wav_written_since(self, previous):
+        # Each codec reopen may truncate and rewrite the file, even if the
+        # replacement is *larger*. Never subtract unrelated recordings.
+        current = self.recorded_pcm()
+        return len(current) - len(previous) if current.startswith(previous) else len(current)
 
     @classmethod
     def setUpClass(cls):
@@ -231,12 +239,17 @@ class TestZaurusQemuBoot(unittest.TestCase):
             self.assertGreater(int(updates), 5, out)
             self.assertGreater(int(lines), 0, out)
         # the 0.5 s tones really reached the emulated codec (QEMU records it to a WAV)
-        self.assertGreater(os.path.getsize(self.vm.audio_wav), 100000, "no sound recorded from the guest")
+        # A single 0.5 s tone at 44100 Hz, stereo, s16 is just 88200 bytes.
+        # Count audible frames instead of requiring extra trailing silence.
+        pcm = self.recorded_pcm()
+        frames = struct.iter_unpack("<hh", pcm[:len(pcm) // 4 * 4])
+        audible = sum(max(abs(l), abs(r)) > 100 for l, r in frames)
+        self.assertGreater(audible, 44100 * 0.30, "missing or truncated SDL tone")
 
     def test_08b_nes_runs_with_sound(self):
         """Run the NES emulator for 600 frames (10 s) under X with sound; it must keep ~60 fps and play audio."""
         import re
-        wav_before = os.path.getsize(self.vm.audio_wav)
+        wav_before = self.recorded_pcm()
         ok, out = self.vm.exec_command(
             "DISPLAY=:0 SDL_VIDEODRIVER=x11 NES_EXIT_AFTER=600 /games/nes/nes /games/roms/retro_zaurus.nes; "
             "echo NESRET=$?", timeout=60.0)
@@ -272,7 +285,7 @@ class TestZaurusQemuBoot(unittest.TestCase):
     def test_08d_doom_timedemo_direct(self):
         """Doom (320x200, 256 colours) plays demo1 drawing straight into the frame buffer, with sound
         effects; then once more filling the screen (DOOM_SCALE=full)."""
-        wav_before = os.path.getsize(self.vm.audio_wav)
+        wav_before = self.recorded_pcm()
         ok, out = self.vm.exec_command(
             "mkdir -p /tmp/dm; cd /tmp/dm; DISPLAY=:0 DOOM_DIRECTFB=force /games/doom/doomgeneric "
             f"-iwad {profile.DOOM_WAD} -timedemo demo1 2>&1 | grep -e '^doom:' -e timed", timeout=180.0)

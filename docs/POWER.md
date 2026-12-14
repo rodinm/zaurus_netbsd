@@ -3,12 +3,91 @@
 Reviewed from NetBSD 10.2 sources (`src/sys/arch/zaurus`, `src/sys/arch/arm/xscale`),
 2026-10-25. Power draw can only be measured on real hardware: QEMU does not model power.
 
+## Experimental suspend (2026-12-14)
+
+See [STR.md](STR.md) for the separate Boxer and spitz kernels. The manual
+CP14 experiment is excluded from production builds. The spitz test exercises
+physical resume without Sharp ROM. Never enable automatic sleep on this basis.
+
+## Lid, desktop and battery accounting (2026-12-14)
+
+The kernel already debounces the hinge and gates display and input. Userland
+uses `hw.zkbd.position` (0 open, 2 tablet, 3 closed). In a QEMU snapshot the
+test override is `/var/run/pda_position`. No sensor defaults to open. The
+launcher and Settings skip status redraws when closed. The game catalog
+creates a child process group per launch and waits on NOTE_EXIT with a
+one-second lid check. SIGSTOP and SIGCONT target that group only. No game
+state is serialized. Other applications and the music player keep running.
+Short lid changes may be missed between polls. Test audio recovery on hardware.
+
+Opening restarts the idle budget. Closing forces the backlight off even if
+screen timers are disabled. Idle shutdown still applies while closed, with no
+visible warning until opened. Music exempts idle shutdown, not critical battery.
+The existing critical battery and charger logic is unchanged.
+
+Home records a card ID and Files records a path on tmpfs. At clean shutdown,
+`exchange_stop` writes a private record to `/var/db/pda-session` even if the
+FAT mount failed. Terminal queries the tmux server for the number of windows
+with a three second timeout. R opens a fixed action from cards 1–5, never
+shutdown. Missing folders fall back to /games. No command, shell history,
+game state or track position is replayed. Restoring Terminal creates up to
+eight fresh shells. The saved record remains until replaced or cleared.
+
+`pda_idle` samples on a monotonic 60-second deadline and logs display and
+hinge changes to `/tmp/pda-state/power.csv`. Display transitions use the latest
+APM sample. Two rotating 128 KiB segments bound RAM use. The recorded display
+state is the daemon's intended state, not a light sensor. AC and percent use
+-1 for unknown. Raw channels use -999 if unavailable. Monotonic uptime is
+separate from wall time. An AC transition, missing percent or a gap over
+90 seconds resets the discharge estimate. It is not a current measurement.
+On clean shutdown the boot directory receives power.csv, power-prev.csv if
+present, and battery.txt. Unexpected power loss discards unexported samples.
+
+## Hardware bring-up gates
+
+1. Run `make power-audit` on the build host. Keep build/c860-power-audit.json
+   with the tested kernel. Run `pda-power prepare` on the device and save the
+   output with its boot logs. Check the kernel hash, battery, CF layout, mount
+   points and recovery path. Symbol presence does not prove working callbacks.
+   Use a separate CF, recovery kernel and serial console for kernel experiments.
+2. Baseline on battery at fixed brightness and comparable initial charge.
+   Record 30 minutes each of Home, closed lid, closed lid with music, and a
+   paused game. Repeat with Eco off. Keep automatic shutdown longer than each
+   run, retain critical shutdown, and check actual current with instrumentation.
+   Confirm playback, paused game, lid reopen, tablet switch and CF reads.
+3. Suspend experiment on a separate kernel. First prove device quiesce and
+   resume without entering PXA sleep. Inspect CF root, W100, WM8731, zkbd,
+   ztp, timers, RTC and charger callbacks. Only then test a verified Sharp
+   resume vector and wake sources. Stop at a missed wake, filesystem errors
+   or charger anomaly. Require repeated cycles on battery and AC.
+4. Frequency experiment separately. Establish PXA255 clock and SDRAM timing
+   constraints, boot at stock settings, validate one reversible transition
+   at a time. Compare memory tests, CF checksums, display, audio, timing and
+   current against stock. Never persist an experimental frequency at boot.
+5. Hibernation starts with a disposable disk image. Specify an independent
+   storage extent outside root and swap without moving the zboot root start.
+   Test size bounds, kernel identity, corrupted and interrupted writes, and
+   one-shot invalidation before any RAM restoration. A stale or incomplete
+   image must cold boot. No production partition changes are made here.
+
+## Battery Eco (2026-12-13)
+
+Settings persists `battery_eco` in `/etc/pda_idle.conf` and reloads the daemon.
+New images enable it. Upgrades without this key preserve previous behavior.
+On confirmed battery power the daemon caps enabled dim/off timers at 15/60 s.
+AC or unknown power state uses the configured timers. Disabled timers stay
+disabled. The idle shutdown timeout is unchanged. Battery checks run at
+startup and use a 60 s CLOCK_MONOTONIC deadline independent of RTC changes.
+`make test-policy` tests scheduling with synthetic power states.
+`make test-power PROFILE=public` drives Settings and screen wake in QEMU.
+Actual current and hardware sleep/resume require a C860.
+
 ## Current State
 
 | Mechanism | Status on C860 | Source |
 |---|---|---|
 | CPU idle | **Works**: kernel puts CPU to sleep when idle (`cpu_idle` → `xscale_cpu_sleep`, PXA idle mode) | `arm/xscale` |
-| Sleep (suspend/standby) | **Not implemented**: `zapm_set_powstate` for STANDBY and SUSPEND are `/* XXX */` stubs | `zaurus/dev/zapm.c` |
+| Sleep (suspend/standby) | **Stock kernels only**. `zapm_set_powstate` for STANDBY and SUSPEND are `/* XXX */` stubs | `zaurus/dev/zapm.c` |
 | Battery, charging, A/C | Since 2026-10-26 `zapm` reports battery (MAX1111), A/C and lid (`apm`, Status card; verified on C860 2026-10-27). Since 2026-10-27 **charging** is implemented (awaiting hardware verification; `patches/kernel-zaurus-c860-keys-power-battery.patch`) | `zapm.c` |
 | MAX1111 battery ADC | On C860: channel 4 = battery voltage, 2 = temperature (GPIO 21 = 1), 6 = A/C voltage | `zssp.c`, `zapm.c` |
 | Backlight & brightness | Works via `wsconsctl` (`display.backlight`, `display.brightness`), though C860 uses the C3000 table marked `/* XXX: Is this okay for C7x0/860? */` | `lcdctl.c` |
@@ -16,10 +95,10 @@ Reviewed from NetBSD 10.2 sources (`src/sys/arch/zaurus`, `src/sys/arch/arm/xsca
 | CPU frequency scaling | **Not available for PXA255**: frequency scaling exists only for PXA27x | `pxa2x0_apm.c` |
 | Power button | Since 2026-10-26: short press toggles screen off/on; hold 1 s → `sysmon` → `powerd` → `shutdown -p` | `zkbd.c` |
 | Power off | **Since 2026-11-03 (untested on C860)**: `halt -p` (and 1 s power button hold) turns off backlight and green LED and triggers watchdog reset — `zaurus_c860_poweroff()`, `patches/kernel-zaurus-c860-poweroff.patch`. With green LED off, the Sharp boot loader halts instead of starting the ROM; power key boots again (same as Linux `corgi_poweroff()`). Earlier 2026-11-02 PXA255 sleep with `PSPR = 0` failed to wake on 2026-11-03 after idle poweroff (required removing the battery) | `zaurus/zaurus/machdep.c` |
-| Userland apps | Idle-friendly: `pda_home` blocks on `XNextEvent` with no polling; cron, networking and unused daemons are disabled | `apps/pda`, `rc.conf` |
+| Userland apps | The launcher checks position and skips status redraws with the lid closed. cron, networking and unused daemons are disabled | `apps/pda`, `rc.conf` |
 
 The largest power consumers on the C860 are the screen backlight, the CPU, and the CF card.
-Because suspend-to-RAM is absent, power saving relies on turning off the backlight when idle
+Because suspend-to-RAM is absent from stock kernels, power saving relies on turning off the backlight when idle
 and powering off rather than sleeping.
 
 ## Implemented (Level 1, 2026-10-25)
@@ -80,4 +159,4 @@ and powering off rather than sleeping.
     OpenBSD-ported implementation for PXA27x (C3000). On the C860 this requires: PXA255 sleep
     mode, saving/restoring W100, re-initializing PCMCIA/CF, keyboard wakeup, and Sharp boot
     loader resume vector (`PSPR`). Weeks of hardware-only debugging, ideally with a serial cable.
-    Deferred in favour of items 1–2 and 5.
+    Manual prototype in experimental/str. Hardware validation is pending.

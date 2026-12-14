@@ -3,47 +3,86 @@
 Goal: a 2 GB CF card image for the Sharp Zaurus SL-C860 with NES games and ports of
 classic PC games, tested in QEMU (`-M spitz`) and via a checklist on real hardware.
 
-## Development Plan (2026-11-02)
-Status: all core parts exist (~34 s boot, desktop and tablet mode, NES, Doom, Fallout,
-charging, `inbox` updates), though several recent changes are still awaiting C860
-hardware verification. Ordered by utility on the device and what unblocks the next steps.
+## Release priorities (2026-12-13)
 
-1. **Full C860 hardware check** (top priority). Accumulated updates on the card
-   (Fallout palette/tiles, tablet mode, MK2, battery, SD, time, X, power-off) — one
-   checklist session: `date`, charging (`battery.txt`), SD in `/sd`, MK2 fight, Fallout
-   (log and profile), hinge folding (`hingetest`), power-button shutdown & power-on,
-   boot time. Fix any issues from the logs.
-   On 2026-11-02: verified boot, MK2, and Fallout (`run-20261102b`); remaining: `date`,
-   charging, SD, and hinge folding. PXA255 sleep-based power-off (2026-11-02) failed to
-   wake on 2026-11-03 — switched to Sharp boot loader power-off, needs verification.
-2. **Power**: Sharp boot loader power-off (2026-11-03, see `docs/POWER.md`) — verify
-   on C860 (idle and button; wake via power button); then critical-battery shutdown;
-   PXA255 200/300 MHz idle/eco frequency scaling; later — true suspend-to-RAM (W100,
-   audio, CF resume).
-3. **Fallout playability**. On the C860 with palette redraw (`build/device_logs/run-20261102`):
-   screen output in game dropped from ~60M to 0.1–1.3M pixels per 10 s, CPU idles
-   50–70%, main thread ~0.2 s CPU/s instead of ~0.8. Current profile: W100 output
-   (`write_rect`) 20%, palette change scan (`showPaletteChange`) 16%, `Blit1to2` 10%,
-   `obj_find_next` 5%. 2026-11-02 (`netbsd-video-tiles-and-fades.patch`, untested on C860):
-   cycle colour positions tracked per 32×8 tile (was 40% of game CPU on map), custom
-   8→16-bit blitter, time-based fades (~4 s per map transition fade → ~0.7 s),
-   `block_for_tocks` sleeps. Next: W100 scrolling output (14 MB/s bus), `new_obj_id`
-   (map load), memory/swap, save/load, music, full-screen keyboard for dialogues.
-   Then Fallout 2 (32 MB, measure memory).
-4. **Data without rewriting the card**: `inbox` on SD card for large files (game data,
-   ROMs), copying saves to SD; this enables Fallout 2 and other large-data games.
-5. ~~**Usability**~~ (2026-11-03, verified in QEMU, untested on C860): **Settings** card
-   (clock instead of `date`, brightness, `pda_idle` timeouts), portrait game catalog,
-   `.game` descriptors (greyed-out entries when data is missing), user guide (`docs/GUIDE.md`,
-   `docs/GUIDE.en.md`).
-6. **Games**: NES in 320×240 panel mode (faster output), Doom with music, Wolf4SDL,
-   OpenTyrian, SDLPoP, ScummVM.
-7. **System** (2026-11-03): ~~faster X startup~~ (verified in QEMU), ~~44.1 kHz audio~~
-   (fixed `pxa2x0_dmac_abort_xfer`, verified in QEMU); UTC clock vs Sharp ROM time —
-   verify on C860.
-8. **Tests & Release**: Fallout gameplay test in QEMU (walking, saving), SD in QEMU,
-   multi-session QEMU test ordering; C860 checklist, clean-slate image for a new card,
-   then NetBSD 11.
+1. **Power and clock reliability.** Battery polling follows monotonic time
+   and bounds the idle daemon's sleep, including when screen timeouts are
+   disabled. The Settings clock still uses a delayed commit. Run
+   `make test-policy` and `make test-power PROFILE=public`. Repeat rapid hour
+   changes on C860, check the RTC after reboot and keep any DDB photo and
+   recovered logs. The prior hardware freeze is still unexplained.
+2. **Release candidate.** Test both profiles with `make test` and
+   `make test PROFILE=public`. Use `make test-stability` to require 30 boots
+   without retries and 10 minutes of advancing guest time with a running
+   desktop. Logs and images are grouped by profile and run in
+   `build/test_reports/`. Packaging now checks a clean tree, runs public
+   tests and compares decompressed artifacts to their inputs. Never replace
+   an existing release. Use a new VERSION. Complete the hardware checks
+   below before calling a candidate stable.
+3. **Data transfer.** `pda-sd import`, `backup` and `restore` are documented
+   in GUIDE.md and GUIDE.en.md. `make test-transfers PROFILE=public` checks
+   the installed update/rollback functions, CF saves and a disposable FAT
+   volume on vnd in a QEMU snapshot. It cannot verify the physical slot.
+   Test insertion, removal, low space and recovery on a spare SD card.
+4. **Battery life.** Measure a repeatable idle workload with Battery Eco on
+   and off. Verify the configured limits and Never. Keep PXA255 frequency
+   changes and suspend-to-RAM experimental until W100, audio, keyboard,
+   storage and the resume vector have been tested on the device. The earlier
+   sleep-based power-off failed to wake. See POWER.md.
+
+### Power milestones (2026-12-14)
+
+- [x] Lid-aware desktop, catalog game pause and music exception. Preserve
+      idle shutdown and critical battery handling.
+- [x] Save the last card, Files directory or terminal tab count at clean
+      shutdown. Require R to reopen. No memory snapshot or command replay.
+- [x] B for live battery summary, bounded tmpfs samples, FAT export on shutdown.
+- [ ] Measure actual current, CF writes and wake latency on SL-C860.
+- [x] Separate manual STR kernels and QEMU tests for CP14, physical resume,
+      PMF rollback and repeated cycles. See [STR.md](STR.md).
+- [ ] Verify Sharp ROM handoff, RAM retention, GPIO and RTC wake, W100,
+      WM8731 and CF on a spare C860 setup before considering integration.
+- [ ] Follow POWER.md for PXA255 clock changes and hibernation. No automatic trial on boot.
+
+
+### Desktop refresh (2026-12-14)
+
+- Home, Games, Settings and Files share a header, palette and action buttons.
+  Files supports stylus navigation, six locations, sorting, hidden files,
+  a read-only viewer and nnn for file operations.
+- Terminal uses ksh completion and tmux tabs. New images include 16 PTY pairs.
+  On older images the first terminal launch adds missing pairs 2–9 under
+  /dev when ptyfs is absent. Rolling back the files leaves these nodes in place.
+- Verify Ctrl+T/N/P on the physical keyboard and test the SD shortcut with
+  a mounted card. Check the stylus in both orientations.
+
+- The launcher has icon cards and asks for confirmation on card 6.
+- Terminal, the file viewer, nnn and Music share UTF-8 xterm profiles. Press T on the
+  desktop or tap a size on card 3. The choice lives in `/var/db/pda_term_size`.
+- On the C860, check readability, stylus targets in both orientations,
+  cancellation with the side button and persistence after a restart.
+
+### C860 acceptance checklist
+
+- [ ] Record commit, profile, image and kernel SHA256. On a spare CF verify
+      root growth, WAPBL and swap at first and second boot. Record time from
+      kernel start separately from Sharp Linux startup.
+- [ ] Check Settings clock edits, portrait mode, lid, stylus, sound and SD.
+      Save a game, transfer the saves, reload and return to the desktop.
+- [ ] Check `hw.zapm.*`, `apm` and `battery.txt` on AC attach/detach under
+      supervision. Stop if readings disagree. Simulate critical battery in
+      tests rather than draining the real battery.
+- [ ] Verify Sharp boot loader shutdown and power-key restart three times
+      for each of idle timeout and button. Stop at the first failed wake.
+      Collect `/exchange/logs`, including `no-shutdown.txt` after a hang.
+
+### Later work
+
+Current game performance is sufficient. Investigate measured regressions
+only. Evaluate Fallout 2 after SD testing, then additional ports. Baseline
+both 10.2 profiles before trying NetBSD 11 on a separate branch.
+
+The dated notes below describe earlier builds and experiments.
 
 ## Public Build (2026-11-17)
 The home build stays unchanged; a separate public build lives beside it (`make public`,

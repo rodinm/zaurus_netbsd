@@ -8,6 +8,7 @@
 #define PDA_UI_H
 
 #include <stdint.h>
+#include <string.h>
 
 #define SCREEN_W 640
 #define SCREEN_H 480
@@ -65,6 +66,36 @@ static void draw_string(int x, int y, const char *s, uint16_t fg, int scale) {
     }
 }
 
+/* Common chrome for the launcher and the full-screen applications. */
+#define UI_BG      rgb(15, 23, 42)
+#define UI_PANEL   rgb(30, 41, 59)
+#define UI_FOCUS   rgb(45, 60, 85)
+#define UI_BORDER  rgb(51, 65, 85)
+#define UI_TEXT    rgb(248, 250, 252)
+#define UI_MUTED   rgb(164, 183, 205)
+#define UI_MINT    rgb(110, 231, 202)
+#define UI_ACCENT  rgb(249, 115, 22)
+#define UI_BAR     rgb(20, 28, 48)
+
+static inline void ui_header(const char *title) {
+    fill_rect(0, 0, ui_w, 46, UI_BAR);
+    fill_rect(20, 8, 112, 32, UI_ACCENT);
+    draw_string(28, 8, "ZAURUS", UI_BG, 2);
+    draw_string(150, 16, title, UI_TEXT, 1);
+    fill_rect(0, 46, ui_w, 2, UI_PANEL);
+}
+
+static inline void ui_footer(int y) {
+    fill_rect(0, y, ui_w, ui_h - y, UI_BAR);
+    fill_rect(0, y, ui_w, 1, UI_BORDER);
+}
+
+static inline void ui_button(int x, int y, int w, int h, const char *label, int primary) {
+    fill_rect(x + 4, y + 6, w - 8, h - 12, primary ? UI_MINT : UI_PANEL);
+    draw_string(x + (w - 8 * (int)strlen(label)) / 2, y + (h - 16) / 2,
+                label, primary ? UI_BG : UI_TEXT, 1);
+}
+
 /*
  * Portrait: the SL-C860 folded with the screen up (tablet position, sysctl
  * hw.zkbd.position 2). A program draws on a 480x640 canvas that is turned
@@ -79,8 +110,7 @@ static void draw_string(int x, int y, const char *s, uint16_t fg, int scale) {
 
 #define PW SCREEN_H                     /* portrait canvas 480 x 640 */
 #define PH SCREEN_W
-#define POS_TABLET 2                    /* hw.zkbd.position */
-#define POS_FILE "/var/run/pda_position"
+#include "position.h"
 
 static uint16_t pfb[PW * PH];
 static int portrait;
@@ -156,25 +186,6 @@ static inline void save_flip(void) {
         fprintf(f, "%d\n", flip ? 180 : 0);
         fclose(f);
     }
-}
-
-/* hw.zkbd.position of the SL-C860's kernel: 0 open, 2 tablet, 3 closed.
- * POS_FILE, while it exists, instead (tests: QEMU has no hinge switches). */
-static inline int read_position(void) {
-    FILE *f = fopen(POS_FILE, "r");
-    size_t len;
-    int pos = 0;
-
-    if (f) {
-        if (fscanf(f, "%d", &pos) != 1)
-            pos = 0;
-        fclose(f);
-        return pos;
-    }
-    len = sizeof(pos);
-    if (sysctlbyname("hw.zkbd.position", &pos, &len, NULL, 0) == -1)
-        return 0;
-    return pos;
 }
 
 #endif

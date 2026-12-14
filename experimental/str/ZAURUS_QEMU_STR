@@ -1,0 +1,4 @@
+include "arch/zaurus/conf/ZAURUS_QEMU"
+no ident
+ident "ZAURUS_QEMU_STR"
+options STR_SPITZ

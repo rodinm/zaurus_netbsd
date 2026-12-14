@@ -1,0 +1,67 @@
+"""Run from the project root with python3 -m tests.sketch [home-image]."""
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from tests.framework import QemuVM
+
+
+def exercise(vm):
+    def run(cmd):
+        ok, text = vm.exec_command(cmd, timeout=45)
+        print(text, flush=True)
+        if not ok:
+            raise RuntimeError(text)
+        return text
+
+    run("until grep -q 'pda_home drawn' /var/run/boottime.txt; do sleep 1; done; "
+        "cp /exchange/pen /tmp/pen; chmod +x /tmp/pen")
+    run("/tmp/pen 342 460 3; sleep 1")
+    run("/tmp/pen 96 20 3 100 200 1 200 200 0 300 200 2 545 20 3")
+    run("/tmp/pen 350 20 3 200 200 3 545 20 3 413 20 3 545 20 3 475 20 3 545 20 3 606 20 3")
+    # Palette index at (200, 200) on the bottom-up BMP after each operation.
+    out = run("cd /exchange/Sketches; for f in *.BMP; do "
+              "od -An -tu1 -j 162194 -N 1 $f; done")
+    pixels = [int(n) for n in re.findall(r"(?m)^ *(\d+) *$", out)]
+    if pixels != [2, 0, 2, 0]:
+        raise RuntimeError(f"draw/erase/undo/clear produced {pixels}")
+    out = run("cmp INK0001.BMP INK0003.BMP && echo UNDO_OK; echo 2 >/var/run/pda_position; sleep 2")
+    if not re.search(r"(?m)^UNDO_OK$", out):
+        raise RuntimeError("undo did not restore the page")
+    run("/tmp/pen 620 230 3; sleep 1")
+    out = run("/tmp/pen 200 300 1 240 300 2 23 72 3; wc -c < INK0005.BMP")
+    if not re.search(r"(?m)^ *271754 *$", out):
+        raise RuntimeError("missing portrait BMP")
+
+
+def main():
+    source = Path(sys.argv[1] if len(sys.argv) > 1 else "images/zaurus_cf.img")
+    kernel = Path("build/str/netbsd-ZAURUS_QEMU_STR")
+    if not kernel.is_file():
+        raise RuntimeError("run make kernels-str first")
+    with tempfile.TemporaryDirectory(dir="build") as tmp:
+        image = Path(tmp) / "test.img"
+        fat = Path(tmp) / "fat"
+        (fat / "inbox").mkdir(parents=True)
+        (fat / "logs").mkdir()
+        subprocess.run(["scripts/cross-cc.sh", "-O2", "-o", fat / "pen",
+                        "tests/sketch_input.c", "-lX11"], check=True)
+        subprocess.run(["cp", "-c", source, image], check=True)
+        subprocess.run(["build/tools/bin/nbmakefs", "-t", "msdos", "-o",
+                        "volume_label=ZAURUS,fat_type=16", "-O", "1048576",
+                        "-s", "67108864", image, fat], check=True)
+        vm = QemuVM(drive_path=str(image), kernel_path=str(kernel))
+        try:
+            vm.start()
+            if not vm.wait_for_pattern(vm.BOOT_DONE_PATTERN, timeout=75)[0]:
+                raise RuntimeError("boot timeout")
+            exercise(vm)
+            print("PASS Sketch")
+        finally:
+            vm.stop()
+
+
+if __name__ == "__main__":
+    main()

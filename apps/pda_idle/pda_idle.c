@@ -12,8 +12,8 @@
  * the same countdown, which connecting the charger cancels (checked every minute).
  *
  * Idle time comes from the X server (XScreenSaver extension). While the user is
- * active the daemon sleeps until the next threshold, so it does not wake the
- * CPU needlessly; only while dimmed or dark does it poll for input twice a second.
+ * active the daemon checks the lid at least every two seconds. Poll input
+ * twice a second while dimmed or dark and once a second with the lid closed.
  * Settings: /etc/pda_idle.conf (key = value, 0 disables a stage), read again
  * on SIGHUP (pda_settings changes them).
  *
@@ -41,14 +41,18 @@
 #include <X11/extensions/scrnsaver.h>
 #include "../pda/pda_dev.h"	/* the kept brightness */
 
+#include "policy.h"
+#include "../pda/position.h"
+#include "../pda/session.h"
+
 #define CONF_FILE	"/etc/pda_idle.conf"
 #define DISPLAY_DEV	"/dev/ttyE0"
 
 static struct {
 	long dim_after, backlight_off_after, poweroff_after, warn_before;
-	int dim_brightness;
+	int dim_brightness, eco;
 	char keepalive[256];
-} conf = { 30, 120, 900, 30, 1, "pda_player" };
+} conf = { 30, 120, 900, 30, 1, 0, "pda_player" };
 
 enum state { ACTIVE, DIMMED, DARK };
 
@@ -56,6 +60,38 @@ static Display *dpy;
 static int wsfd = -1;
 static int saved_brightness = -1;
 static enum state st = ACTIVE;
+static int ac_state = -1, percent = -1, lid_closed;
+
+static int
+sensor(const char *name)
+{
+	int value;
+	size_t len = sizeof(value);
+	return sysctlbyname(name, &value, &len, NULL, 0) == 0 ? value : -999;
+}
+
+/* One minute samples plus display transitions. Keep at most two 128 KiB
+ * segments on tmpfs. exchange_stop exports them once at clean shutdown. */
+static void
+record_power(time_t now, int position, int critical)
+{
+	const char *path = SESSION_DIR "/power.csv";
+	struct stat sb;
+	FILE *file;
+
+	if (!session_dir()) return;
+	if (stat(path, &sb) == 0 && sb.st_size >= 131072 &&
+		rename(path, SESSION_DIR "/previous.csv") < 0) return;
+	if ((file = fopen(path, "a")) == NULL) return;
+	if (fstat(fileno(file), &sb) == 0 && sb.st_size == 0)
+		fputs("uptime_s,unix_s,ac,percent,position,screen,adc,temp,acin,charge,critical\n", file);
+	fprintf(file, "%lld,%lld,%d,%d,%d,%s,%d,%d,%d,%d,%d\n",
+		(long long)now, (long long)time(NULL), ac_state, percent, position,
+		st == DARK ? "off" : st == DIMMED ? "dim" : "on",
+		sensor("hw.zapm.battery"), sensor("hw.zapm.temperature"),
+		sensor("hw.zapm.acin"), sensor("hw.zapm.charge"), critical);
+	fclose(file);
+}
 static volatile sig_atomic_t reload;	/* SIGHUP: read the settings again */
 static volatile sig_atomic_t quit;	/* SIGTERM: the system shutting down */
 
@@ -81,6 +117,7 @@ load_conf(void)
 		else if (strcmp(k, "poweroff_after") == 0)      conf.poweroff_after = atol(v);
 		else if (strcmp(k, "warn_before") == 0)         conf.warn_before = atol(v);
 		else if (strcmp(k, "dim_brightness") == 0)      conf.dim_brightness = atoi(v);
+		else if (strcmp(k, "battery_eco") == 0)         conf.eco = atoi(v) == 1;
 		else if (strcmp(k, "keepalive") == 0)
 			strlcpy(conf.keepalive, v, sizeof(conf.keepalive));
 	}
@@ -173,35 +210,36 @@ power_state(int *empty)
 	int fd, ac = -1;
 
 	*empty = 0;
+	percent = ac_state = -1;
 	if ((fd = open("/dev/apm", O_RDONLY)) == -1)
 		return -1;
 	memset(&pi, 0, sizeof(pi));
 	if (ioctl(fd, APM_IOC_GETPOWER, &pi) == 0) {
-		ac = pi.ac_state == APM_AC_ON ? 1 : pi.ac_state == APM_AC_OFF ? 0 : -1;
+		if (pi.battery_life <= 100)
+			percent = pi.battery_life;
+		ac_state = ac = pi.ac_state == APM_AC_ON ? 1 : pi.ac_state == APM_AC_OFF ? 0 : -1;
 		*empty = (pi.battery_flags & APM_BATT_FLAG_CRITICAL) != 0;
 	}
 	close(fd);
 	return ac;
 }
 
-/* Battery empty and no charger: checked at most once a minute */
-static int
-battery_empty(void)
+static time_t
+monotonic_seconds(void)
 {
-	static time_t last;
-	time_t now = time(NULL);
-	int empty;
+	struct timespec ts;
 
-	if (now - last < 60)
-		return 0;
-	last = now;
-	return power_state(&empty) == 0 && empty;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1) {
+		perror("pda_idle: CLOCK_MONOTONIC");
+		exit(1);
+	}
+	return ts.tv_sec;
 }
 
 static int
 cancel_by_input(XScreenSaverInfo *info)
 {
-	return idle_seconds(info) < 2;
+	return (lid_closed && read_position() != POS_CLOSED) || idle_seconds(info) < 2;
 }
 
 static int
@@ -216,7 +254,7 @@ cancel_by_charger(XScreenSaverInfo *info)
 /* Countdown window before power-off; returns 1 to power off, 0 if cancelled. */
 static int
 warn_and_wait(XScreenSaverInfo *info, enum state *st, const char *why,
-    const char *how, int (*cancelled)(XScreenSaverInfo *))
+	const char *how, int (*cancelled)(XScreenSaverInfo *))
 {
 	int scr = DefaultScreen(dpy), w = 440, h = 90, left;
 	XSetWindowAttributes a = { .override_redirect = True,
@@ -226,7 +264,8 @@ warn_and_wait(XScreenSaverInfo *info, enum state *st, const char *why,
 	char line[64];
 
 	fprintf(stderr, "pda_idle: %s, power-off warning (%lds)\n", why, conf.warn_before);
-	restore_backlight(st, "power-off warning");	/* the warning must be readable */
+	if (!lid_closed)
+		restore_backlight(st, "power-off warning");	/* the warning must be readable */
 	win = XCreateWindow(dpy, RootWindow(dpy, scr),
 	    (DisplayWidth(dpy, scr) - w) / 2, (DisplayHeight(dpy, scr) - h) / 2, w, h, 2,
 	    CopyFromParent, InputOutput, CopyFromParent,
@@ -240,7 +279,7 @@ warn_and_wait(XScreenSaverInfo *info, enum state *st, const char *why,
 		XDrawString(dpy, win, gc, 20, 35, line, (int)strlen(line));
 		XDrawString(dpy, win, gc, 20, 60, how, (int)strlen(how));
 		nap(1.0);
-		if (cancelled(info)) {
+		if (quit || reload || cancelled(info)) {
 			XDestroyWindow(dpy, win);
 			XFreeGC(dpy, gc);
 			fprintf(stderr, "pda_idle: power-off cancelled\n");
@@ -250,7 +289,7 @@ warn_and_wait(XScreenSaverInfo *info, enum state *st, const char *why,
 	XDestroyWindow(dpy, win);
 	XFreeGC(dpy, gc);
 	XFlush(dpy);
-	return 1;
+	return !quit && !reload && !cancelled(info);
 }
 
 static void
@@ -304,7 +343,11 @@ main(void)
 	struct sigaction sa;
 	XScreenSaverInfo *info;
 	int ev_base, err_base, light, kept, lmin, lmax;
-	long idle, next;
+	long idle, dim, dark, wait;
+	struct battery_poll battery = { 0 };
+	int critical, eco, last_position = -1;
+	time_t opened = -1, music_until = 0;
+	enum state previous = ACTIVE;
 
 	load_conf();
 	signal(SIGCHLD, SIG_DFL);
@@ -346,12 +389,26 @@ main(void)
 			    "backlight off %lds, power off %lds\n", conf.dim_after,
 			    conf.backlight_off_after, conf.poweroff_after);
 		}
+		time_t now = monotonic_seconds();
+		int pos = read_position();
+		int sample = now >= battery.next || pos != last_position;
+		if (pos != last_position) battery.next = 0;
+		critical = poll_battery(&battery, now, power_state);
+		eco = conf.eco && battery.on_battery;
+		dim = eco_limit(conf.dim_after, 15, eco);
+		dark = eco_limit(conf.backlight_off_after, 60, eco);
 		idle = idle_seconds(info);
 
-		if (st != ACTIVE && idle < 2)
+		if (lid_closed && pos != POS_CLOSED) {
+			opened = now;
+			restore_backlight(&st, "lid opened");
+		}
+		lid_closed = pos == POS_CLOSED;
+		if (opened >= 0 && idle > now - opened) idle = now - opened;
+		if (!lid_closed && st != ACTIVE && idle < 2)
 			restore_backlight(&st, "activity");
 
-		if (st == ACTIVE && conf.dim_after > 0 && idle >= conf.dim_after) {
+		if (!lid_closed && st == ACTIVE && dim > 0 && idle >= dim) {
 			saved_brightness = get_param(WSDISPLAYIO_PARAM_BRIGHTNESS);
 			pda_light_save(saved_brightness);
 			if (saved_brightness > conf.dim_brightness)
@@ -359,7 +416,7 @@ main(void)
 			st = DIMMED;
 			fprintf(stderr, "pda_idle: idle %lds, dimmed\n", idle);
 		}
-		if (st != DARK && conf.backlight_off_after > 0 && idle >= conf.backlight_off_after) {
+		if (st != DARK && (lid_closed || (dark > 0 && idle >= dark))) {
 			if (st == ACTIVE) {
 				saved_brightness = get_param(WSDISPLAYIO_PARAM_BRIGHTNESS);
 				pda_light_save(saved_brightness);
@@ -368,12 +425,22 @@ main(void)
 			st = DARK;
 			fprintf(stderr, "pda_idle: idle %lds, backlight off\n", idle);
 		}
-		if (battery_empty() && warn_and_wait(info, &st, "Battery empty",
-		    "Connect the charger to cancel", cancel_by_charger))
-			poweroff("battery empty");
+		if (sample || previous != st)
+			record_power(now, pos, critical);
+		previous = st;
+		last_position = pos;
+		if (critical) {
+			if (warn_and_wait(info, &st, "Battery empty",
+			    "Connect the charger to cancel", cancel_by_charger))
+				poweroff("battery empty");
+			battery.next = 0;
+			continue;
+		}
 		if (conf.poweroff_after > 0 && idle >= conf.poweroff_after - conf.warn_before) {
-			if (keepalive_running()) {
-				nap(30.0);		/* music playing: check again later */
+			if (now < music_until || keepalive_running()) {
+				if (now >= music_until) music_until = now + 30;
+				wait = battery.next - monotonic_seconds();
+				nap(wait > 1 ? 1 : wait > 0 ? wait : 1);
 				continue;
 			}
 			if (warn_and_wait(info, &st, "No activity",
@@ -383,13 +450,11 @@ main(void)
 		}
 
 		if (st != ACTIVE) {
-			nap(0.5);		/* dimmed or dark: notice input quickly */
+			nap(lid_closed ? 1 : 0.5);		/* dimmed or dark: notice input quickly */
 			continue;
 		}
-		/* active: sleep until the next stage could start */
-		next = conf.dim_after > 0 ? conf.dim_after :
-		    conf.backlight_off_after > 0 ? conf.backlight_off_after :
-		    conf.poweroff_after > 0 ? conf.poweroff_after - conf.warn_before : 3600;
-		nap(next - idle > 1 ? (double)(next - idle) : 1.0);
+		wait = next_check(idle, dim, dark, conf.poweroff_after - conf.warn_before,
+			battery.next - monotonic_seconds());
+		nap(wait > 2 ? 2 : wait);
 	}
 }

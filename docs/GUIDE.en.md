@@ -8,7 +8,7 @@ NetBSD partition. How to prepare the card and start NetBSD from the Sharp firmwa
 ## Turning it on and off
 - **Start**: the "NetBSD" icon in the Sharp firmware (or automatically, if
   `netbsd-autoboot` is installed). The desktop appears in about 30–40 s.
-- **Power off**: card 6 "POWER OFF", or hold the power button for 1 s. The backlight
+- **Power off**: card 6 "Power" then Y, or hold the power button for 1 s. The backlight
   goes dark first, and a few seconds later the device is off.
 - **Turning it on again**: the power button. The Sharp firmware starts first, then
   NetBSD (by itself with `netbsd-autoboot`, otherwise from the icon).
@@ -32,16 +32,27 @@ NetBSD partition. How to prepare the card and start NetBSD from the Sharp firmwa
 
 ## Desktop
 1. **GAMES** — the game catalog (below).
-2. **FILES** — the nnn file manager: `?` — help, `q` — quit. Bookmarks under `b`:
-   `g` — /games, `r` — ROMs, `s` — saves, `e` — /exchange (FAT), `h` — /root.
-3. **TERMINAL** — a root terminal, `exit` closes it.
-4. **AUDIO & MEDIA** — music (MP3 and WAV) from the `music/` folder on the FAT, and a
+2. **Files** — keys 1–6 open Games, ROMs, Saves, Exchange, SD and Home.
+   Use the arrows to select, Enter to open a folder or view a file, Left to go
+   up and Q to leave. With the stylus select a row and tap Open. S sorts by
+   name or size, H toggles hidden files and R refreshes. The list shows up to
+   1024 entries. **Manage** or M opens nnn here for copying, moving and renaming.
+   In nnn use `?` for help and `q` to return. For bookmarks press `b` followed by
+   `g`, `r`, `s`, `e`, `d` or `h`.
+3. **Terminal** — ksh as root. Tab completes commands and paths or lists matches.
+   Ctrl+T opens a tab, Ctrl+N and Ctrl+P switch tabs. Alternatively type
+   `new`, `next` or `prev` and press Enter. Type `files` for nnn and `exit`
+   to close the current tab. Closing the last tab returns to the desktop.
+   Tap a size on the card or press T on the desktop to switch between
+   7×14 (90 columns), 9×18 (70, default) and 10×20 (63). The viewer, nnn
+   and Music use the same saved size.
+4. **Music** — music (MP3 and WAV) from the `music/` folder on the FAT, and a
    sound test. "Play all" plays everything, "Choose a track" starts from the chosen
    song. While playing: space — pause, N or → — next, P or ← — previous, Q or Cancel —
    stop.
 5. **SETTINGS** — the − and + buttons on the card change volume and brightness.
    Touching elsewhere on the card, or key 5, opens Settings.
-6. **POWER OFF** — power off.
+6. **Power** — confirm with Y or the Shut down button. Q or Cancel goes back.
 
 If the X server or the desktop exits, it starts again by itself.
 
@@ -59,7 +70,7 @@ effect and is written at once, except the time.
   NetBSD, set the same time zone in the Sharp firmware.
 - **Brightness** is kept until the next start: at once when changed here or with − and +
   on card 5; after Fn+3/Fn+4 — when the screen dims while idle, or at power off.
-- **Volume** is kept at power off (card "POWER OFF", the power button, when idle). If
+- **Volume** is kept at power off (card "Power", the power button, when idle). If
   the battery is pulled, the next start has the volume from before.
 - **Dim screen after / Screen off after / Power off after** — when the screen dims, when
   it goes dark, when the system powers off. "Never" — never. The values are written to
@@ -131,3 +142,57 @@ files that macOS makes are skipped.
 - **Another keyboard layout** (not us): in `/etc/X11/xorg.conf.c860`, in the keyboard
   section, set `Option "XkbRules" "base.full"` — the full XKB rules. The reduced rules in
   the image know only one layout without options.
+
+## Battery Eco
+
+In Settings, Battery Eco caps enabled dim and backlight timeouts at 15 and
+60 seconds on battery. Never and shorter intervals are preserved. Allow up
+to a minute for charger changes. Input wakes the screen. Programs continue
+running and the shutdown timeout is unchanged.
+
+## Lid, desktop session and battery
+
+Closing the lid blanks the display and pauses a game started by the catalog.
+Opening it, including in tablet mode, continues the game. Music keeps playing.
+Ordinary backlight timeouts do not pause games.
+
+**Save before a long break.** The computer remains powered. Idle and critical
+battery shutdown still apply. Unsaved game progress and RAM are lost on shutdown.
+
+- Press **B** on Home for uptime, battery level, time on battery, screen-off
+  and lid-closed times. Enter returns. Run `pda-power` for the same summary
+  or `pda-power log` for CSV. The approximate percentage-point rate requires
+  ten uninterrupted minutes on battery and a decrease in the reported level.
+- After a clean shutdown **R** reopens the last app from Home. Files tries
+  the previous directory. Terminal starts up to eight fresh tabs. Games and
+  Music return to their menus. Commands and screen contents are never replayed.
+- Use `pda-session save`, `show` or `clear` to save, inspect or remove the
+  record. Clean shutdown saves again if an app was launched. A sudden loss
+  of power may leave only an older record.
+- On clean shutdown the FAT boot folder receives `power.csv` and `battery.txt`.
+  After applying an update to an older image, reboot once more to load all hooks.
+
+
+## SD transfers
+
+Close games and check that `mount` shows a FAT card on `/sd`. In Terminal:
+
+- `pda-sd import` copies NES and WAD files from `/sd/inbox/`. Fallout 1 uses
+  `/sd/inbox/fallout1/` containing `master.dat`, `critter.dat` and `data/`.
+  Sources stay on SD. Identical files are skipped. Resolve conflicts before retrying.
+- `pda-sd backup` writes a dated archive in `/sd/backups` containing
+  `/games/saves` and `/games/fallout1/data/savegame`.
+- `pda-sd restore backups/saves-20261213-120000.tgz` replaces both directories.
+  Use the name printed by backup. Allow space for another copy on CF. The old
+  directories remain under `/games/previous.*`. Inspect them after interrupted
+  restores. Use this command for SD archives. CF inbox/saves.tgz is for
+  `/games/saves` only.
+
+Wait for completion, then run `cd / && umount /sd` before removing the card.
+
+### Sketch
+
+Tap Sketch in the bottom bar or press D. Open it in the desired orientation.
+Choose ink (1–4), width (W) or eraser (E). Undo (U) reverses the last stroke
+or Clear (C). Save (S) creates a BMP in Sketches on the FAT partition.
+Back (Q) closes the page. Press twice to discard unsaved changes.

@@ -399,6 +399,8 @@ cat << 'EOF' > "${ROOTFS_DIR}/etc/pda_idle.conf"
 # /etc/pda_idle.conf — power saving on the Zaurus desktop (see docs/POWER.md).
 # NetBSD has no suspend on the SL-C860: the backlight is switched off when idle,
 # and the device powers off after a long idle time. Times in seconds, 0 = never.
+# Battery only: cap enabled dim/off timers at 15/60 s. Set to 0 to opt out.
+battery_eco         = 1
 dim_after           = 30
 dim_brightness      = 1
 backlight_off_after = 120
@@ -642,12 +644,19 @@ exchange_inbox()
 	# saved games from another card, made there with
 	# tar -czf /exchange/saves.tgz -C /games saves: an archive keeps the names
 	# (8.3 names written by macOS come back in capitals: doomsav0.dsg)
-	# Removed after one try either way, not unpacked over newer saves at every boot.
+	# Failed imports are retained for recovery instead of being discarded.
 	for f in "${inbox}"/saves.tgz "${inbox}"/SAVES.TGZ; do
 		[ -f "$f" ] || continue
-		tar -xzf "$f" -C /games
-		echo "saves: tar exit $?, $(ls -A /games/saves | wc -l | tr -d ' ') entries in /games/saves"
-		rm -f "$f"
+		stage=$(mktemp -d /games/.saves.XXXXXX) || continue
+		if gzip -t "$f" && /usr/libexec/pda-unpack "$f" "$stage" &&
+		    [ -d "$stage/saves" ] && cp -Rp "$stage/saves/." /games/saves/; then
+			echo "saves: restored"
+			rm -f "$f"
+		else
+			echo "saves: failed, retaining archive"
+			mv "$f" "$f.failed.$$"
+		fi
+		rm -rf "$stage"
 	done
 }
 
@@ -682,34 +691,43 @@ exchange_update()
 	if [ -f ${inbox}/rollback ]; then
 		last=$(ls -d /var/backup/update-* 2>/dev/null | grep -v rolledback | sort | tail -1)
 		if [ -n "${last}" ]; then
-			(cd ${last} && find . -type f ! -name .added) | while read f; do
+			(cd ${last} && find . -type f ! -name .added) | while IFS= read -r f; do
 				f=${f#./}
-				cp -p "${last}/${f}" "/${f}.new" && mv "/${f}.new" "/${f}" && echo "rolled back: /${f}"
-			done
-			[ -f ${last}/.added ] && while read f; do
-				rm -f "/${f}" && echo "removed: /${f}"
-			done < ${last}/.added
-			mv ${last} ${last}.rolledback
+				cp -p "${last}/${f}" "/${f}.new" && mv "/${f}.new" "/${f}" || exit 1
+				echo "rolled back: /${f}"
+			done || return 1
+			if [ -f ${last}/.added ]; then
+				while IFS= read -r f; do
+					rm -f "/${f}" || return 1
+					echo "removed: /${f}"
+				done < ${last}/.added
+			fi
+			mv ${last} ${last}.rolledback || return 1
 		else
 			echo "rollback: no backup in /var/backup"
 		fi
 		rm -f ${inbox}/rollback
 	fi
 	[ -d "${upd}" ] || return
-	bak=/var/backup/update-$(date +%Y%m%d-%H%M%S)
-	mkdir -p ${bak}
-	(cd "${upd}" && find . -type f) | sort | while read src; do
+	mkdir -p /var/backup || return 1
+	bak=$(mktemp -d /var/backup/update-$(date +%Y%m%d-%H%M%S).XXXXXX) || return 1
+	# Keep the original payload on FAT until all files have been installed.
+	list=$(mktemp /tmp/update.XXXXXX) || return 1
+	(cd "${upd}" && find . -type f) > "$list" || return 1
+	(while IFS= read -r src; do
 		src=${src#./}
 		case "${src##*/}" in ._*|.DS_Store) continue ;; esac	# made by macOS
 		f=$(root_path "${src}")
 		dst=/${f}
-		mkdir -p "$(dirname "${dst}")"
+		mkdir -p "$(dirname "${dst}")" || exit 1
+		[ ! -d "${dst}" ] || exit 1
 		if [ -f "${dst}" ]; then
-			mkdir -p "${bak}/$(dirname "${f}")"
-			cp -p "${dst}" "${bak}/${f}"
-			mode=$(stat -f %Mp%Lp "${dst}"); owner=$(stat -f %u:%g "${dst}")
+			mkdir -p "${bak}/$(dirname "${f}")" || exit 1
+			cp -p "${dst}" "${bak}/${f}" || { rm -f "${bak}/${f}"; exit 1; }
+			mode=$(stat -f %Mp%Lp "${dst}") || exit 1
+			owner=$(stat -f %u:%g "${dst}") || exit 1
 		else
-			echo "${f}" >> ${bak}/.added
+			printf '%s\n' "${f}" >> ${bak}/.added || exit 1
 			mode=644; owner=0:0
 			case "$(od -An -c -N4 "${upd}/${src}" | tr -d ' ')" in
 			177ELF*|'#!'*) mode=755 ;;
@@ -724,8 +742,17 @@ exchange_update()
 		else
 			rm -f "${dst}.new"
 			echo "FAILED: ${dst}"
+			exit 1
 		fi
-	done
+		:
+	done < "$list") || {
+		rm -f "$list"
+		echo "Update incomplete. Keeping the payload and backup ${bak}."
+		mv "${upd}" "${upd}.failed.${bak##*/}"
+		return 1
+	}
+	rm -f "$list"
+	sync
 	rm -rf "${upd}"
 	rmdir ${bak} 2>/dev/null	# nothing replaced or added: no backup to roll back to
 	ls -d /var/backup/update-* 2>/dev/null | sort | awk '{ a[NR] = $0 } END { for (i = 1; i <= NR - 5; i++) print a[i] }' |
@@ -781,16 +808,6 @@ exchange_start()
 	  # the FAT check exchange_mount skipped: repaired at the next boot if needed
 	  fsck_msdos -n /dev/rwd0e > /var/run/exchange.fsck 2>&1 ||
 	      { : > /var/db/exchange.fsck; cp /var/run/exchange.fsck ${dir}/fsck.txt; sync; }
-	  # the battery every minute, to see the charging work: zapm's MAX1111
-	  # readings (battery, temperature, A/C) and charger state (-1 error,
-	  # 0 off, 1 charging, 2 full), then apm's percentage, A/C and status
-	  m=1
-	  while :; do
-		echo "${m} min: $(sysctl -n hw.zapm.battery hw.zapm.temperature hw.zapm.acin hw.zapm.charge 2>/dev/null | tr '\n' ' ')apm $(apm -l -a -b 2>/dev/null | tr '\n' ' ')load $(uptime | sed 's/.*averages*: //; s/,.*//') free $(vmstat | awk 'NR == 3 { print $5 }')K $(date +%H:%M:%S)" >> ${dir}/battery.txt
-		sync
-		m=$((m + 1))
-		sleep 60
-	  done
 	) > /dev/null 2>&1 &
 	echo "Boot logs: ${dir#${EXCHANGE}/}"
 }
@@ -807,8 +824,16 @@ exchange_copylogs()
 
 exchange_stop()
 {
+    # tmpfs still available during rc.shutdown. No per-minute CF writes.
+    /usr/bin/pda-session save 2>/dev/null || :
 	dir=$(cat /var/run/exchange.logdir 2>/dev/null)
 	if [ -n "${dir}" ] && [ -d "${dir}" ]; then
+        if [ -f /tmp/pda-state/power.csv ]; then
+            cp /tmp/pda-state/power.csv "${dir}/power.csv"
+            [ ! -f /tmp/pda-state/previous.csv ] ||
+                cp /tmp/pda-state/previous.csv "${dir}/power-prev.csv"
+            /usr/bin/pda-power > "${dir}/battery.txt"
+        fi
 		exchange_copylogs ${dir}
 		cp /var/run/boottime.txt ${dir}/boottime.txt 2>/dev/null
 		sync
@@ -956,10 +981,10 @@ Menu "ZaurusMenu"
 {
   " Sharp Zaurus PDA (NetBSD 10.2)" f.title
   " Return to PDA Home Dashboard"   !"/usr/bin/pda_home &"
-  " Terminal (Full Screen)"         !"xterm -fn 8x16 -geometry 80x28+0+0 -bg black -fg white &"
+  " Terminal (Full Screen)"         !"/usr/bin/pda-term &"
   " Game Catalog"                   !"/usr/bin/pda_games &"
   " Settings (Time, Screen Off)"    !"/usr/bin/pda_settings &"
-  " System Info (df -h / top)"      !"xterm -fn 8x16 -geometry 80x28+0+0 -title 'System Info' -e sh -c 'df -h; echo \"\"; top; read _' &"
+  " System Info (df -h / top)"      !"/usr/bin/pda-term -title 'System Info' -e sh -c 'df -h; echo \"\"; top; read _' &"
   ""                                f.nop
   " Restart Window Manager"         f.restart
   " Power Off Zaurus (Safe)"        !"shutdown -p now &"
@@ -1081,7 +1106,7 @@ XKBCOMP="${ROOTFS_DIR}/usr/X11R7/bin/xkbcomp"
 #   the full ones (base.full; XkbRules "base.full" in xorg.conf for others).
 # - The font path is read whole (fonts.dir, 370 fonts in misc/): fonts/pda
 #   has the ones in use, uncompressed: fixed (6x13, and its bold for xterm),
-#   8x16 (xterm, ctwm) and the cursors.
+#   8x16 (ctwm and fallback), the cursors and Unicode terminal fonts.
 XLIB="${ROOTFS_DIR}/usr/X11R7/lib"
 [ -f "${XLIB}/xorg/protocol.txt.full" ] || mv "${XLIB}/xorg/protocol.txt" "${XLIB}/xorg/protocol.txt.full"
 : > "${XLIB}/xorg/protocol.txt"
@@ -1113,7 +1138,7 @@ for f in 6x13-ISO8859-1 6x13B-ISO8859-1 8x16 cursor; do
     gunzip -c "${FONTS}/misc/${f}.pcf.gz" > "${FONTS}/pda/${f}.pcf"
 done
 cat << 'EOF' > "${FONTS}/pda/fonts.dir"
-4
+9
 6x13-ISO8859-1.pcf -misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-iso8859-1
 6x13B-ISO8859-1.pcf -misc-fixed-bold-r-semicondensed--13-120-75-75-c-60-iso8859-1
 8x16.pcf -sony-fixed-medium-r-normal--16-120-100-100-c-80-iso8859-1
@@ -1121,6 +1146,26 @@ cursor.pcf cursor
 EOF
 grep -E '^(fixed|6x13|6x13bold|8x16)[[:space:]]' "${FONTS}/misc/fonts.alias" > "${FONTS}/pda/fonts.alias"
 [ "$(wc -l < "${FONTS}/pda/fonts.alias")" -eq 4 ] || { echo "Error: fonts/pda/fonts.alias"; exit 1; }
+
+# Save the original XLFD, but use lowercase filenames for FAT updates.
+for pair in 7x14:pda7 7x14B:pda7b 9x18:pda9 9x18B:pda9b 10x20:pda10; do
+    f=${pair%:*}
+    alias=${pair#*:}
+    xlfd=$(awk -v f="$f.pcf.gz" '$1 == f && /iso10646-1$/ {print $2}' "${FONTS}/misc/fonts.dir")
+    [ -n "$xlfd" ] || { echo "Missing Unicode font $f"; exit 1; }
+    gunzip -c "${FONTS}/misc/$f.pcf.gz" > "${FONTS}/pda/$alias.pcf"
+    echo "$alias.pcf $xlfd" >> "${FONTS}/pda/fonts.dir"
+    echo "$alias $xlfd" >> "${FONTS}/pda/fonts.alias"
+done
+install -m 755 "${ROOT_DIR}/apps/pda/pda-term" "${ROOTFS_DIR}/usr/bin/pda-term"
+
+install -m 755 "${ROOT_DIR}/apps/pda/pda-shell" "${ROOTFS_DIR}/usr/bin/pda-shell"
+install -m 644 "${ROOT_DIR}/apps/pda/pda-tmux.conf" "${ROOTFS_DIR}/etc/pda-tmux.conf"
+install -m 644 "${ROOT_DIR}/apps/pda/pda-ksh" "${ROOTFS_DIR}/etc/pda-ksh"
+
+for tool in pda-power pda-session; do
+    install -m 755 "${ROOT_DIR}/apps/tools/$tool" "${ROOTFS_DIR}/usr/bin/$tool"
+done
 
 # 4. Create games, roms, and desktop application directories
 mkdir -p "${ROOTFS_DIR}/games/nes"
@@ -1157,20 +1202,12 @@ play()
 while true; do
     n=$(tracks)
     clear
-    echo "=================================================="
-    echo "     SHARP ZAURUS SL-C860 - AUDIO & MEDIA         "
-    echo "=================================================="
-    echo "  Music: folder music/ on the card's FAT (${n} tracks)"
-    echo ""
-    echo "  [ 1 ] Play all"
-    echo "  [ 2 ] Choose a track"
-    echo "  [ 3 ] Test tone (WM8731)"
-    echo "  [ 4 ] Audio status (audioctl)"
-    echo "  [ Q ] Return to PDA Home Dashboard"
-    echo ""
-    echo "  Playing: Space pause, N next, P previous, Q stop"
-    echo "=================================================="
-    echo -n "Select option [1-4, Q]: "
+    printf '\033[30;43m ZAURUS \033[0m   Music    /    %s tracks\n\n' "$n"
+    printf '  \033[36m1\033[0m   Play all\n  \033[36m2\033[0m   Choose a track\n\n'
+    printf '  \033[36m3\033[0m   Test tone\n  \033[36m4\033[0m   Audio status\n\n'
+    printf '  \033[36mQ\033[0m   Back to Home\n\n'
+    printf '  /exchange/music    /sd/music    /games/music\n'
+    printf '  Space Pause    N Next    P Previous    Q Stop\n\n  > '
     read choice
     case "${choice}" in
         1)
@@ -1215,6 +1252,8 @@ build_app() {   # build_app <output> <source> [extra args...]
     "${STRIP}" --strip-unneeded "${out}"
 }
 mkdir -p "${ROOTFS_DIR}/games/nes" "${ROOTFS_DIR}/games/roms"
+build_app "${ROOTFS_DIR}/usr/bin/pda_draw"     "${ROOT_DIR}/apps/pda/pda_draw.c"      -lX11
+build_app "${ROOTFS_DIR}/usr/bin/pda_files"    "${ROOT_DIR}/apps/pda/pda_files.c"     -lX11
 build_app "${ROOTFS_DIR}/usr/bin/pda_home"     "${ROOT_DIR}/apps/pda/pda_home.c"       -lX11
 build_app "${ROOTFS_DIR}/usr/bin/pda_games"    "${ROOT_DIR}/apps/pda/pda_games.c"      -lX11
 build_app "${ROOTFS_DIR}/usr/bin/pda_settings" "${ROOT_DIR}/apps/pda/pda_settings.c"   -lX11
@@ -1251,6 +1290,8 @@ python3 -I "${ROOT_DIR}/scripts/lib/xorg_needed.py" "${XORG}" libcrypto.so.15=li
 build_app "${ROOTFS_DIR}/usr/libexec/sdlprof.so" "${ROOT_DIR}/apps/tools/sdlprof.c" -fPIC -shared \
     -I"${ROOT_DIR}/build/sysroot/usr/pkg/include/SDL2" -lpthread
 build_app "${ROOTFS_DIR}/usr/bin/qvgatest"     "${ROOT_DIR}/apps/tools/qvgatest.c"
+build_app "${ROOTFS_DIR}/usr/libexec/pda-unpack" "${ROOT_DIR}/apps/tools/pda-unpack.c" -larchive
+install -m 755 "${ROOT_DIR}/apps/tools/pda-sd" "${ROOTFS_DIR}/usr/bin/pda-sd"
 install -m 755 "${ROOT_DIR}/apps/tools/hingetest" "${ROOTFS_DIR}/usr/bin/hingetest"
 # file manager (pda_home card "Files")
 bash "${ROOT_DIR}/scripts/build_nnn.sh"
@@ -1473,7 +1514,9 @@ if [ -x "${MAKEFS_BIN}" ]; then
     echo "Generating device node specification..."
     echo ". type=dir mode=0755 gid=0 uid=0" > "${DEV_SPEC}"
     echo "./dev type=dir mode=0755 gid=0 uid=0" >> "${DEV_SPEC}"
-    (cd "${ROOTFS_DIR}/dev" && sh MAKEDEV -s all ipty | grep -v '^\. ' | sed 's|^\./|./dev/|') >> "${DEV_SPEC}"
+    # No ptyfs in fstab. xterm plus tmux need a pair per tab and one
+    # for the client. Keep the additional pairs private to the root desktop.
+    (cd "${ROOTFS_DIR}/dev" && sh MAKEDEV -s all pty0 | grep -v '^\. ' | sed -e '/^\.\/[pt]typ[2-9a-f] /s/mode=666/mode=600/' -e 's|^\./|./dev/|') >> "${DEV_SPEC}"
 
     echo "Combining mtree specifications for proper system permissions..."
     MTREE_SETS=(set.base set.etc set.modules set.xbase set.xetc set.xfont set.xserver special)
@@ -1538,7 +1581,13 @@ open(spec, "w").writelines(out)' "${ROOTFS_DIR}" "${FULL_SPEC}"
     chmod 600 "${ROOTFS_DIR}/swap"
 
     # Kernel for the real device; QEMU boots its own kernel with -kernel.
-    cp "${KERNEL_C860}" "${ROOTFS_DIR}/netbsd"
+    BOOT_KERNEL="${KERNEL_C860}"
+    if [ "${STR_DEFAULT:-0}" = 1 ]; then
+        [ "$PROFILE" = home ] || { echo "STR requires PROFILE=home"; exit 1; }
+        BOOT_KERNEL="${ROOT_DIR}/build/str/netbsd-ZAURUS_C860_STR"
+        [ -s "$BOOT_KERNEL" ] || { echo "Run make kernels-str first"; exit 1; }
+    fi
+    cp "$BOOT_KERNEL" "${ROOTFS_DIR}/netbsd"
     chmod 644 "${ROOTFS_DIR}/netbsd"
 
     # FAT contents: boot loader for Sharp Linux, logs, inbox.
@@ -1556,6 +1605,10 @@ open(spec, "w").writelines(out)' "${ROOTFS_DIR}" "${FULL_SPEC}"
     mkdir -p "${FAT_DIR}/Documents/Install_Files"
     cp "${ROOT_DIR}"/build/ipk/*.ipk "${FAT_DIR}/Documents/Install_Files/"
     cp "${KERNEL_C860}" "${FAT_DIR}/netbsd"     # spare: boot path:/mnt/cf/netbsd
+    if [ "${STR_DEFAULT:-0}" = 1 ]; then
+        cp "$BOOT_KERNEL" "$FAT_DIR/netbsd.str"
+        cp "$ROOT_DIR/docs/STR.md" "$FAT_DIR/"
+    fi
     # measurements on the device (NetBSD terminal: sh /exchange/tools/bench.sh ...)
     mkdir -p "${FAT_DIR}/tools"
     cp "${ROOT_DIR}"/apps/tools/*.sh "${FAT_DIR}/tools/"
