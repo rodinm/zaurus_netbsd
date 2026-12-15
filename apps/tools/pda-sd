@@ -1,0 +1,110 @@
+#!/bin/sh
+# Explicit transfers only. Run after closing games. Never consume the source.
+set -eu
+umask 077
+export LC_ALL=C
+sd=/sd
+games=/games
+die() { echo "pda-sd: $*" >&2; exit 1; }
+[ "$#" -ge 1 ] || die "import | backup | restore ARCHIVE"
+mount | grep -q " on $sd type msdos " || die "no FAT card mounted at $sd"
+# Hold the mount during a transfer. A detached card must not redirect writes
+# to the empty mount point on CF.
+cd "$sd"
+mkdir /var/run/pda-sd.lock || die "transfer already running"
+tmp=
+rollback=
+cleanup() {
+    # On failure, restore both original directories in reverse order.
+    for dir in $rollback; do
+        if [ -d "$old/$dir" ]; then
+            if [ -d "$games/$dir" ]; then mv "$games/$dir" "$tmp/$dir"; fi
+            mv "$old/$dir" "$games/$dir"
+        fi
+    done
+    if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
+    rm -f /var/run/pda-sd.lock/files
+    rmdir /var/run/pda-sd.lock
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+copy_data() {
+    src=$1
+    dest=$2
+    if [ -e "$dest" ]; then
+        cmp -s "$src" "$dest" || die "different file exists: $dest"
+        return
+    fi
+    mkdir -p "${dest%/*}"
+    tmp=$(mktemp "$dest.tmp.XXXXXX")
+    cp "$src" "$tmp"
+    cmp "$src" "$tmp"
+    mv "$tmp" "$dest"
+    tmp=
+    echo "Imported $dest"
+}
+
+case $1 in
+import)
+    [ -d inbox ] || die "create inbox/ on SD first"
+    for file in inbox/*; do
+        [ -f "$file" ] || continue
+        name=${file##*/}
+        lower=$(printf '%s' "$name" | tr A-Z a-z)
+        case "$lower" in
+        *.nes) copy_data "$file" "$games/roms/${name%.*}.nes" ;;
+        *.wad) copy_data "$file" "$games/doom/$lower" ;;
+        esac
+    done
+    if [ -d inbox/fallout1 ]; then
+        # Install master.dat last: its presence enables the catalog entry.
+        find inbox/fallout1 -type f ! -name '.*' > /var/run/pda-sd.lock/files
+        while IFS= read -r file; do
+            rel=$(printf '%s' "${file#inbox/fallout1/}" | tr A-Z a-z)
+            case "$rel" in
+            critter.dat|data/savegame/*) continue ;;
+            data/*) copy_data "$file" "$games/fallout1/$rel" ;;
+            esac
+        done < /var/run/pda-sd.lock/files
+        for name in critter.dat master.dat; do
+            file=inbox/fallout1/$name
+            [ -f "$file" ] || die "missing $file"
+            copy_data "$file" "$games/fallout1/$name"
+        done
+    fi
+    ;;
+backup)
+    mkdir -p backups
+    name=backups/saves-$(date +%Y%m%d-%H%M%S).tgz
+    [ ! -e "$name" ] || die "backup exists: $name"
+    tmp=$(mktemp backups/partial.XXXXXX)
+    tar -czf "$tmp" -C "$games" saves fallout1/data/savegame
+    gzip -t < "$tmp"
+    tar -tzf "$tmp" >/dev/null
+    mv "$tmp" "$name"
+    tmp=
+    echo "$name"
+    ;;
+restore)
+    [ "$#" -eq 2 ] || die "restore backups/saves-YYYYMMDD-HHMMSS.tgz"
+    case "$2" in backups/*/*) die "invalid backup name" ;; backups/saves-*.tgz) ;; *) die "expected a backup name" ;; esac
+    [ -f "$2" ] || die "missing backup"
+    gzip -t < "$2"
+    tmp=$(mktemp -d "$games/.restore.XXXXXX")
+    /usr/libexec/pda-unpack "$2" "$tmp"
+    [ -d "$tmp/saves" ] && [ -d "$tmp/fallout1/data/savegame" ] || die "incomplete backup"
+    # Preserve the originals even if interrupted between the two renames.
+    old=$(mktemp -d "$games/previous.XXXXXX")
+    echo "Original saves retained in $old"
+    mkdir -p "$old/fallout1/data"
+    for dir in saves fallout1/data/savegame; do
+        rollback="$dir $rollback"
+        mv "$games/$dir" "$old/$dir"
+        mv "$tmp/$dir" "$games/$dir"
+    done
+    rollback=
+    ;;
+*) die "import | backup | restore ARCHIVE" ;;
+esac
+sync

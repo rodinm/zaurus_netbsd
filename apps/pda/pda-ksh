@@ -1,0 +1,7 @@
+set -o emacs
+bind '^I'=complete-list
+alias files='/usr/pkg/bin/nnn'
+PS1='zaurus:$PWD# '
+alias new='tmux new-window -c "$PWD"'
+alias next='tmux next-window'
+alias prev='tmux previous-window'

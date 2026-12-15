@@ -36,6 +36,10 @@
 #include <sys/types.h>
 #include <sys/audioio.h>
 #include <math.h>
+#include "xmp.h"
+#include "remote.h"
+static int remote,resume_seconds;
+static long long cursor,resume_offset;
 
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
@@ -97,6 +101,10 @@ static int key(void) {
     unsigned char c[8];
     ssize_t n;
 
+    if (remote) {
+        n=read(STDIN_FILENO,c,1);
+        return n==1?c[0]:n==0?'q':0;
+    }
     if (!tty_raw || (n = read(STDIN_FILENO, c, sizeof(c))) <= 0)
         return 0;
     if (c[0] == 0x1b) {                 /* Esc, or an arrow: ESC [ C */
@@ -126,6 +134,11 @@ static void show_line(int paused) {
     if (!paused && sec == last_shown)
         return;
     last_shown = sec;
+    if (remote) {
+        Playback state={cursor,sec,track_rate?(int)(track_frames/track_rate):0,paused};
+        if (write(STDOUT_FILENO,&state,sizeof(state))<0 && errno==EPIPE) _exit(0);
+        return;
+    }
     printf("\r[%d/%d] %.44s  %d:%02d", track_no, track_count, track_name, sec / 60, sec % 60);
     if (track_frames > 0 && track_rate > 0) {
         int total = (int)(track_frames / track_rate);
@@ -320,6 +333,11 @@ static int play_wav(const char *path) {
         fclose(f);
         return PLAY_ERROR;
     }
+    if (resume_offset>0 && resume_offset<left &&
+        fseeko(f,resume_offset*bpf,SEEK_CUR)==0) {
+        left-=resume_offset;
+        frames_played=resume_offset;
+    }
     while (left != 0) {
         size_t want = left > 0 && left < WAV_FRAMES ? (size_t)left : WAV_FRAMES;
         size_t got = fread(raw, (size_t)bpf, want, f);
@@ -328,6 +346,7 @@ static int play_wav(const char *path) {
         for (size_t i = 0; i < got; i++)
             for (int c = 0; c < out; c++)
                 pcm[i * out + c] = wav_sample(raw + i * bpf + c * (bits / 8), format, bits);
+        cursor=frames_played+got;
         if (put(pcm, (int)got) == -1) {
             fclose(f);
             return PLAY_ERROR;
@@ -369,6 +388,7 @@ static int play_mp3(const char *path, long long *bench_frames) {
         }
         end = 0;
     }
+    if (resume_offset>0 && fseeko(f,resume_offset,SEEK_SET)==0) end=0;
     mp3dec_init(&dec);
     track_frames = 0;
     for (;;) {
@@ -405,6 +425,8 @@ static int play_mp3(const char *path, long long *bench_frames) {
                 return PLAY_ERROR;
             }
         }
+        if (!frames_played && resume_seconds) frames_played=(long long)resume_seconds*track_rate;
+        if (remote) cursor=ftello(f)-(end-pos);
         if (put(pcm, samples) == -1) {
             fclose(f);
             return PLAY_ERROR;
@@ -416,6 +438,41 @@ static int play_mp3(const char *path, long long *bench_frames) {
     }
     fclose(f);
     return PLAY_END;
+}
+
+static int play_module(const char *path) {
+    xmp_context ctx=xmp_create_context();
+    int r=PLAY_ERROR;
+    if (!ctx) return r;
+    if (xmp_load_module(ctx,path)==0) {
+        track_rate=22050;
+        if (set_format(track_rate,1)==0 && !xmp_start_player(ctx,track_rate,XMP_FORMAT_MONO)) {
+            xmp_set_player(ctx,XMP_PLAYER_INTERP,XMP_INTERP_NEAREST);
+            if (resume_seconds) xmp_seek_time(ctx,resume_seconds*1000);
+            for (;;) {
+                struct xmp_frame_info info;
+                int result=xmp_play_frame(ctx);
+                if (result) { r=result==-XMP_END?PLAY_END:PLAY_ERROR; break; }
+                xmp_get_frame_info(ctx,&info);
+                if (info.loop_count) { r=PLAY_END; break; }
+                cursor=info.time;
+                track_frames=(long long)info.total_time*track_rate/1000;
+                frames_played=cursor*track_rate/1000;
+                if (put(info.buffer,info.buffer_size/2)<0) { r=PLAY_ERROR; break; }
+                if ((r=control())>=0) break;
+            }
+            xmp_end_player(ctx);
+        }
+        xmp_release_module(ctx);
+    }
+    xmp_free_context(ctx);
+    return r;
+}
+
+static int module(const char *path) {
+    const char *p=strrchr(path,'.');
+    return p && (!strcasecmp(p,".mod") || !strcasecmp(p,".xm") ||
+                 !strcasecmp(p,".it") || !strcasecmp(p,".s3m"));
 }
 
 static int is_mp3(const char *path) {
@@ -477,6 +534,13 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--test") == 0 || strcmp(argv[i], "-t") == 0) {
             test = 1;
+        } else if (!strcmp(argv[i],"--remote") && i+2<argc) {
+            remote=1;
+            resume_offset=strtoll(argv[++i],NULL,10);
+            resume_seconds=atoi(argv[++i]);
+            if (resume_seconds<0 || resume_seconds>2000000) return 1;
+            fcntl(STDIN_FILENO,F_SETFL,O_NONBLOCK);
+            fcntl(STDOUT_FILENO,F_SETFL,O_NONBLOCK);
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             return bench(argv[i + 1]);
         } else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
@@ -510,7 +574,7 @@ int main(int argc, char **argv) {
     if (test) {
         track_no = track_count = 1;
         errors = play_test_tone() == PLAY_ERROR;
-        printf("\n");
+        if (!remote) printf("\n");
     }
     for (i = first - 1; i < nfiles; ) {
         const char *slash = strrchr(files[i], '/');
@@ -521,8 +585,8 @@ int main(int argc, char **argv) {
         track_rate = 0;
         track_frames = frames_played = 0;
         last_shown = -1;
-        r = is_mp3(files[i]) ? play_mp3(files[i], NULL) : play_wav(files[i]);
-        printf("\n");
+        r = module(files[i]) ? play_module(files[i]) : is_mp3(files[i]) ? play_mp3(files[i], NULL) : play_wav(files[i]);
+        if (!remote) printf("\n");
         if (r != PLAY_END && r != PLAY_ERROR)
             ioctl(audio_fd, AUDIO_FLUSH);   /* stop what is queued now */
         if (r == PLAY_ERROR)

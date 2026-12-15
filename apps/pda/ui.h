@@ -8,6 +8,8 @@
 #define PDA_UI_H
 
 #include <stdint.h>
+#include "locale_ui.h"
+#include <string.h>
 
 #define SCREEN_W 640
 #define SCREEN_H 480
@@ -44,9 +46,9 @@ static void draw_rect(int x, int y, int w, int h, int border_w, uint16_t col) {
     fill_rect(x + w - border_w, y, border_w, h, col);
 }
 
-static void draw_char(int x, int y, char c, uint16_t fg, int scale) {
+static void draw_char(int x, int y, int c, uint16_t fg, int scale) {
     unsigned char ch = (unsigned char)c;
-    const unsigned char *bitmap = &fontdata_8x16[ch * 16];
+    const unsigned char *bitmap = c >= 1024 && c < 1120 ? cyr[c-1024] : &fontdata_8x16[ch * 16];
     for (int row = 0; row < 16; row++) {
         unsigned char bits = bitmap[row];
         for (int col = 0; col < 8; col++) {
@@ -59,10 +61,45 @@ static void draw_char(int x, int y, char c, uint16_t fg, int scale) {
 
 static void draw_string(int x, int y, const char *s, uint16_t fg, int scale) {
     while (*s) {
-        draw_char(x, y, *s, fg, scale);
+        unsigned ch = (unsigned char)*s;
+        if ((ch == 0xd0 || ch == 0xd1) && (s[1] & 0xc0) == 0x80) {
+            ch = (ch & 31)*64 + (s[1] & 63);
+            s++;
+        }
+        draw_char(x, y, ch, fg, scale);
         x += 8 * scale;
         s++;
     }
+}
+
+/* Common chrome for the launcher and the full-screen applications. */
+#define UI_BG      (paper ? rgb(235,240,245) : rgb(15, 23, 42))
+#define UI_PANEL   (paper ? rgb(255,255,255) : rgb(30, 41, 59))
+#define UI_FOCUS   (paper ? rgb(214,234,244) : rgb(45, 60, 85))
+#define UI_BORDER  (paper ? rgb(164,183,205) : rgb(51, 65, 85))
+#define UI_TEXT    (paper ? rgb(18,39,62) : rgb(248, 250, 252))
+#define UI_MUTED   (paper ? rgb(59,83,104) : rgb(164, 183, 205))
+#define UI_MINT    (paper ? rgb(0,110,100) : rgb(110, 231, 202))
+#define UI_ACCENT  (paper ? rgb(183,65,10) : rgb(249, 115, 22))
+#define UI_BAR     (paper ? rgb(219,230,241) : rgb(20, 28, 48))
+
+static inline void ui_header(const char *title) {
+    fill_rect(0, 0, ui_w, 46, UI_BAR);
+    fill_rect(20, 8, 112, 32, UI_ACCENT);
+    draw_string(28, 8, "ZAURUS", UI_BG, 2);
+    draw_string(150, 16, title, UI_TEXT, 1);
+    fill_rect(0, 46, ui_w, 2, UI_PANEL);
+}
+
+static inline void ui_footer(int y) {
+    fill_rect(0, y, ui_w, ui_h - y, UI_BAR);
+    fill_rect(0, y, ui_w, 1, UI_BORDER);
+}
+
+static inline void ui_button(int x, int y, int w, int h, const char *label, int primary) {
+    fill_rect(x + 4, y + 6, w - 8, h - 12, primary ? UI_MINT : UI_PANEL);
+    draw_string(x + (w - 8 * cells(label)) / 2, y + (h - 16) / 2,
+                label, primary ? UI_BG : UI_TEXT, 1);
 }
 
 /*
@@ -79,8 +116,7 @@ static void draw_string(int x, int y, const char *s, uint16_t fg, int scale) {
 
 #define PW SCREEN_H                     /* portrait canvas 480 x 640 */
 #define PH SCREEN_W
-#define POS_TABLET 2                    /* hw.zkbd.position */
-#define POS_FILE "/var/run/pda_position"
+#include "position.h"
 
 static uint16_t pfb[PW * PH];
 static int portrait;
@@ -156,25 +192,6 @@ static inline void save_flip(void) {
         fprintf(f, "%d\n", flip ? 180 : 0);
         fclose(f);
     }
-}
-
-/* hw.zkbd.position of the SL-C860's kernel: 0 open, 2 tablet, 3 closed.
- * POS_FILE, while it exists, instead (tests: QEMU has no hinge switches). */
-static inline int read_position(void) {
-    FILE *f = fopen(POS_FILE, "r");
-    size_t len;
-    int pos = 0;
-
-    if (f) {
-        if (fscanf(f, "%d", &pos) != 1)
-            pos = 0;
-        fclose(f);
-        return pos;
-    }
-    len = sizeof(pos);
-    if (sysctlbyname("hw.zkbd.position", &pos, &len, NULL, 0) == -1)
-        return 0;
-    return pos;
 }
 
 #endif

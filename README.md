@@ -1,8 +1,10 @@
 # zaurus_os — NetBSD 10.2 for the Sharp Zaurus SL-C860
 
-[Русская версия](README.ru.md) · [Download the image](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Boot guide](docs/HARDWARE_BOOT.md) · [User guide](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.en.md)
+[Русская версия](README.ru.md) · [Download the image](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Boot guide](docs/HARDWARE_BOOT.md) · [User guide](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md)
 
 Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger CompactFlash card. The original Sharp firmware stays in NAND. Use the keyboard for a tabbed terminal, or fold the screen into tablet mode to browse files and draw with the stylus.
+
+[v20261215 release notes](docs/RELEASE-20261215.md) · Desktop 2.0, offline books and maps, Pocket Unix, and corrected C860 charging detection.
 
 **PXA255 · 400 MHz · 64 MB RAM · 640×480 · ATI Imageon W100**
 
@@ -78,7 +80,7 @@ PXA270, other screen and keyboard).
 | Fallout 1 | runs, slow (swaps with 64 MB) | works |
 | Music player, settings, battery/charging status | written, not yet checked on the device | works |
 | Power off (through the Sharp boot loader), tablet mode | written, not yet checked on the device | works (simulated) |
-| Suspend to RAM | Experimental, unverified on C860 and disabled in the public image | [Separate kernel tests](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/STR.md) |
+| Suspend to RAM | Experimental, unverified on C860 and disabled in the public image | [Separate kernel tests](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/STR.md) |
 | A hang in Settings while changing the hour quickly | seen once on the device, cause unknown | not reproduced |
 
 Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -90,7 +92,7 @@ sources. Write the image to a CF card of 2 GB or more (it grows to
 the whole card on first boot):
 
 ```bash
-xz -dc zaurus_cf_public-20261214.img.xz | sudo dd of=/dev/rdiskN bs=1m
+xz -dc zaurus_cf_public-20261215.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ```
 
 Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
@@ -111,7 +113,7 @@ Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
 
 On the **first boot**, NetBSD expands to the full CF card and powers off; power on again
 to enable the FFS WAPBL journal. Full details and checklist: [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md).
-User guide: [docs/GUIDE.en.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.en.md).
+User guide: [docs/GUIDE.en.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md).
 
 Your own game data goes into `inbox/` on the card's FAT partition, readable on any
 computer: `doom1.wad`, `*.nes`, Fallout's `master.dat`, `critter.dat` and `data/` in

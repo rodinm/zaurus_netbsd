@@ -22,7 +22,7 @@ class GuiFramebufferValidator:
         self.cf_img = profile.IMAGE
         self.sd_img = self.root_dir / "images" / "zaurus_sd.img"
         self.qemu_bin = self._find_qemu_bin()
-        self.artifact_dir = self.root_dir / "build" / "test_reports"
+        self.artifact_dir = profile.report_dir()
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
 
     def _find_qemu_bin(self) -> str:
@@ -40,9 +40,9 @@ class GuiFramebufferValidator:
             "passed": False,
         }
 
-        ppm_initial = "/tmp/qa_gui_initial.ppm"
-        ppm_terminal = "/tmp/qa_gui_terminal.ppm"
-        ppm_restored = "/tmp/qa_gui_restored.ppm"
+        ppm_initial = str(self.artifact_dir / "qa_gui_initial.ppm")
+        ppm_terminal = str(self.artifact_dir / "qa_gui_terminal.ppm")
+        ppm_restored = str(self.artifact_dir / "qa_gui_restored.ppm")
 
         for p in [ppm_initial, ppm_terminal, ppm_restored]:
             if os.path.exists(p):
@@ -61,6 +61,10 @@ class GuiFramebufferValidator:
             else:
                 self._save_failure_artifact(ppm_initial, "pda_verified_autostart.png")
 
+            report["desktop_controls"] = self._check_desktop_controls(proc)
+            if not report["desktop_controls"]["passed"]:
+                return report
+
             # 2. Game catalog: '1' opens pda_games; Down + Enter starts the first NES game
             #    (Doom is first; without gamedata/nes it is the test ROM), 5 saves its state into /games/saves, Q returns to the
             #    catalog, which must now mark the game with a green SAVE badge; Q again
@@ -69,8 +73,8 @@ class GuiFramebufferValidator:
             if not report["game_catalog"].get("passed"):
                 return report
 
-            # 3. Files: '2' opens nnn in an xterm, q quits it back to the dashboard
-            report["file_manager"] = self._check_file_manager(proc, initial_analysis)
+            # 3. Files: shortcuts, nnn in the active folder, back to the dashboard
+            report["file_manager"] = self._check_file_manager(proc)
             if not report["file_manager"].get("passed"):
                 return report
 
@@ -84,7 +88,7 @@ class GuiFramebufferValidator:
             time.sleep(4.0)
 
             # Dump screen with terminal open
-            proc.stdin.write(f"screendump {ppm_terminal}\n")
+            proc.stdin.write(f"screendump \"{ppm_terminal}\"\n")
             proc.stdin.flush()
             time.sleep(2.0)
 
@@ -93,6 +97,10 @@ class GuiFramebufferValidator:
                 terminal_analysis.get("unique_colors", 0) >= 3
                 and terminal_analysis.get("card_pct_num", 0) < initial_analysis.get("card_pct_num", 0)
             )
+
+            if terminal_launched:
+                report["terminal_tabs"] = self._check_tabs(proc)
+                terminal_launched = report["terminal_tabs"]["passed"]
 
             report["interactive_launch"] = {
                 "passed": terminal_launched,
@@ -118,7 +126,7 @@ class GuiFramebufferValidator:
             time.sleep(3.0)
 
             # Dump screen after terminal closed
-            proc.stdin.write(f"screendump {ppm_restored}\n")
+            proc.stdin.write(f"screendump \"{ppm_restored}\"\n")
             proc.stdin.flush()
             time.sleep(2.0)
 
@@ -170,25 +178,78 @@ class GuiFramebufferValidator:
         changed = sum(1 for i in range(0, len(a) - 2, 3) if a[i:i + 3] != b[i:i + 3])
         return changed / pixels
 
-    def _check_file_manager(self, proc: subprocess.Popen, dashboard: Dict[str, Any]) -> Dict[str, Any]:
-        """'2' opens the file manager (nnn in an xterm); q closes it again."""
-        ppm_files = "/tmp/qa_gui_files.ppm"
-        ppm_back = "/tmp/qa_gui_files_back.ppm"
+    def _check_desktop_controls(self, proc: subprocess.Popen) -> Dict[str, Any]:
+        """Dismiss the power dialog and cycle the terminal sizes on the desktop."""
+        def capture(key, name):
+            path = str(self.artifact_dir / (name + ".ppm"))
+            self._sendkeys(proc, [key], pause=0.6)
+            self._screendump(proc, path, settle=0.5)
+            return path
 
-        self._sendkeys(proc, ["2"], pause=4.0)
-        self._screendump(proc, ppm_files)
-        files = self.analyze_framebuffer(ppm_files)
-        self._save_failure_artifact(ppm_files, "nnn_files.png")
-        opened = (files.get("unique_colors", 0) >= 2
-                  and files.get("card_pct_num", 0) < dashboard.get("card_pct_num", 0))
-        self._sendkeys(proc, ["q"], pause=3.0)
-        self._screendump(proc, ppm_back)
-        back = self.analyze_framebuffer(ppm_back)
-        return {
-            "passed": opened and back.get("is_pda_ui_valid", False),
-            "files_opened": opened,
-            "dashboard_restored": back.get("is_pda_ui_valid", False),
-        }
+        dialog = capture("6", "power_dialog")
+        back = capture("q", "power_cancel")
+        cancelled = (self._changed_fraction(dialog, back) > 0.1
+                     and self.analyze_framebuffer(back).get("is_pda_ui_valid", False))
+        if not cancelled:
+            return {"passed": False, "cancelled": False}
+
+        # After the first T, selection stays on Terminal. Only the active
+        # size badge and possibly the clock or status should change.
+        shots = [capture("t", f"font_{n}") for n in range(4)]
+        cycled = (all(self._changed_fraction(shots[i], shots[j]) > 0.005
+                      for i, j in ((0, 1), (1, 2), (0, 2)))
+                  and self._changed_fraction(shots[0], shots[3]) < 0.005)
+        self._sendkeys(proc, ["t", "t"])
+        return {"passed": cycled, "cancelled": True, "font_cycle": cycled}
+
+    def _capture_keys(self, proc, name, keys, delay=1.0):
+        path = str(self.artifact_dir / (name + ".ppm"))
+        self._sendkeys(proc, keys, pause=0.25)
+        time.sleep(delay)
+        self._screendump(proc, path, settle=0.5)
+        return path
+
+    @staticmethod
+    def _pixel(path, x, y):
+        # QEMU P6, 640x480 RGB. Sample solid fills away from labels.
+        data = Path(path).read_bytes().split(b"\n", 3)[3]
+        offset = 3 * (640 * y + x)
+        return tuple(data[offset:offset + 3])
+
+    def _check_tabs(self, proc):
+        second = self._capture_keys(proc, "second_tab", ["ctrl-u", "ctrl-t"], 2)
+        typed = self._capture_keys(proc, "prefix", ["p", "w"])
+        choices = self._capture_keys(proc, "completion", ["tab"])
+        first = self._capture_keys(proc, "first_tab", ["ctrl-u", "ctrl-p"])
+        self._save_failure_artifact(choices, "terminal_completion.png")
+        # Default 9x18 profile. The active tab is teal and the inactive one dark.
+        switched = (self._pixel(second, 90, 7)[1] < 100 < self._pixel(second, 160, 7)[1]
+                    and self._pixel(first, 160, 7)[1] < 100 < self._pixel(first, 90, 7)[1])
+        # 'pw' has several completions. Look for the list below the prompt.
+        def output(path):
+            return Path(path).read_bytes().split(b"\n", 3)[3][80*640*3:110*640*3]
+        completed = sum(a != b for a, b in zip(output(typed), output(choices))) > 300
+        self._sendkeys(proc, ["e", "x", "i", "t", "ret"], pause=0.2)
+        time.sleep(1)
+        return {"passed": switched and completed, "switched": switched, "completed": completed}
+
+    def _check_file_manager(self, proc):
+        files = self._capture_keys(proc, "files", ["2"], 2)
+        roms = self._capture_keys(proc, "roms", ["2"])
+        manager = self._capture_keys(proc, "manage", ["m"], 3)
+        restored = self._capture_keys(proc, "files_restored", ["q"], 2)
+        home = self._capture_keys(proc, "files_back", ["q"], 2)
+        self._save_failure_artifact(files, "files.png")
+        self._save_failure_artifact(manager, "nnn_files.png")
+        # The orange place button moves from Games to ROMs and survives nnn.
+        opened = (self._pixel(files, 12, 58)[0] > 200
+                  and self._pixel(roms, 12, 58)[0] < 100
+                  and self._pixel(roms, 118, 58)[0] > 200)
+        managed = (self._changed_fraction(roms, manager) > 0.25
+                   and self._changed_fraction(roms, restored) < 0.01)
+        back = self.analyze_framebuffer(home).get("is_pda_ui_valid", False)
+        return {"passed": opened and managed and back, "files_opened": opened,
+                "manager_restored": managed, "dashboard_restored": back}
 
     @staticmethod
     def _fallout_menu_share(ppm_path: str) -> float:
@@ -221,9 +282,9 @@ class GuiFramebufferValidator:
         rootfs = profile.ROOTFS
         if not (rootfs / "games" / "fallout1" / "master.dat").is_file():
             return {"passed": True, "skipped": True}
-        ppm_menu = "/tmp/qa_gui_fallout.ppm"
-        ppm_back = "/tmp/qa_gui_fallout_back.ppm"
-        ppm_home = "/tmp/qa_gui_fallout_home.ppm"
+        ppm_menu = str(self.artifact_dir / "qa_gui_fallout.ppm")
+        ppm_back = str(self.artifact_dir / "qa_gui_fallout_back.ppm")
+        ppm_home = str(self.artifact_dir / "qa_gui_fallout_home.ppm")
 
         # the NES game played above is now first in the catalog, then Doom, Fallout
         self._sendkeys(proc, ["1"], pause=3.0)
@@ -263,10 +324,10 @@ class GuiFramebufferValidator:
 
     def _check_game_catalog(self, proc: subprocess.Popen, ppm_dashboard: str) -> Dict[str, Any]:
         """Open the catalog, play the NES test ROM, save its state, come back."""
-        ppm_catalog = "/tmp/qa_gui_catalog.ppm"
-        ppm_nes = "/tmp/qa_gui_nes.ppm"
-        ppm_saved = "/tmp/qa_gui_catalog_saved.ppm"
-        ppm_home = "/tmp/qa_gui_home_again.ppm"
+        ppm_catalog = str(self.artifact_dir / "qa_gui_catalog.ppm")
+        ppm_nes = str(self.artifact_dir / "qa_gui_nes.ppm")
+        ppm_saved = str(self.artifact_dir / "qa_gui_catalog_saved.ppm")
+        ppm_home = str(self.artifact_dir / "qa_gui_home_again.ppm")
 
         self._sendkeys(proc, ["1"])
         time.sleep(3.0)
@@ -338,7 +399,7 @@ class GuiFramebufferValidator:
     def _screendump(self, proc: subprocess.Popen, path: str, settle: float = 1.5):
         if os.path.exists(path):
             os.remove(path)
-        proc.stdin.write(f"screendump {path}\n")
+        proc.stdin.write(f"screendump \"{path}\"\n")
         proc.stdin.flush()
         time.sleep(settle)
 

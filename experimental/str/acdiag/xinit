@@ -1,0 +1,20 @@
+#!/bin/sh
+# First X session only. Restore the original from exchange's backup before
+# taking any measurements. Re-enter the original even if the terminal fails.
+set -e
+# exchange preserves file timestamps. Select by backup directory instead.
+orig=
+for backup in $(ls -dt /var/backup/update-* 2>/dev/null); do
+    [ -s "$backup/root/.xinitrc" ] || continue
+    orig=$backup/root/.xinitrc
+    break
+done
+[ -s "$orig" ] || exit 1
+cp -p "$orig" /root/.xinitrc.ac-new
+mv -f /root/.xinitrc.ac-new /root/.xinitrc
+sync
+export DISPLAY="${DISPLAY:-:0}"
+export PATH="/usr/X11R7/bin:/sbin:/usr/sbin:/bin:/usr/bin"
+export LD_LIBRARY_PATH="/usr/X11R7/lib:/usr/lib:/lib"
+/usr/bin/pda-term -title 'AC test' -e /bin/sh /exchange/ac-auto || :
+exec /bin/sh /root/.xinitrc

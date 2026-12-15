@@ -1,0 +1,45 @@
+--- a/sys/arch/zaurus/dev/zapm.c
++++ b/sys/arch/zaurus/dev/zapm.c
+@@ -734,7 +734,9 @@
+ zapm_get_ac_state(struct zapm_softc *sc)
+ {
+ 
+-	if (!pxa2x0_gpio_get_bit(sc->sc_ac_detect_pin))
++	/* SL-C860: GPIO1 high with JK_VAD 129..131, low at zero. */
++	int high = !!pxa2x0_gpio_get_bit(sc->sc_ac_detect_pin);
++	if (ZAURUS_ISC860 ? high : !high)
+ 		return APM_AC_ON;
+ 	return APM_AC_OFF;
+ }
+@@ -934,7 +936,7 @@
+ 	pxa2x0_gpio_clear_bit(GPIO_ADC_TEMP_ON_C860);
+ 	delay(10000);
+ 	sc->sc_acin = max1111_adc_value_avg(JK_VAD, 10);
+-	if (sc->sc_temp > C860_CHARGE_ON_TEMP) {
++	if (sc->sc_temp < 0 || sc->sc_temp > C860_CHARGE_ON_TEMP) {
+ 		aprint_normal_dev(sc->sc_dev, "not charging: battery temperature "
+ 		    "%d out of range\n", sc->sc_temp);
+ 		return 0;
+@@ -945,7 +947,9 @@
+ 		    "out of range\n", sc->sc_acin);
+ 		return 0;
+ 	}
+-	return 1;
++	/* Both inputs can change during the ADC conversions. */
++	return zapm_get_ac_state(sc) == APM_AC_ON &&
++	    zapm_get_battery_compartment_state(sc);
+ }
+ 
+ static void
+@@ -991,6 +995,11 @@
+ 			/* the first signal: restart (Linux sharpsl_chrg_full_timer) */
+ 			zapm_set_charging(sc, 0);
+ 			delay(15000);
++			if (!zapm_c860_charge_ok(sc) ||
++			    time_uptime - sc->sc_chg_start > C860_CHARGE_MAX_TIME) {
++				sc->sc_chg = ZAPM_CHG_ERROR;
++				break;
++			}
+ 			zapm_set_charging(sc, 1);
+ 		} else if (full) {
+ 			zapm_set_charging(sc, 0);

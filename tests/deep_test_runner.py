@@ -59,7 +59,7 @@ class DeepTestRunner:
 
     def __init__(self, root_dir: Path):
         self.root_dir = root_dir
-        self.reports_dir = self.root_dir / "build" / "test_reports"
+        self.reports_dir = profile.report_dir()
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         self.results = {}
 
@@ -152,6 +152,9 @@ class DeepTestRunner:
 
         ar = res.get("autostart_rendering", {})
         print(f"  [{pmark(ar.get('is_pda_ui_valid', False))}] GUI Zero-Interaction Autostart ({ar.get('unique_colors', 0)} colors, {ar.get('cards_slate800', '0%')} cards)")
+
+        controls = res.get("desktop_controls", {})
+        print(f"  [{pmark(controls.get('passed', False))}] Cancel shutdown and cycle terminal fonts")
 
         gc = res.get("game_catalog", {})
         print(f"  [{pmark(gc.get('passed', False))}] Game Catalog: open, play NES, save state, back "

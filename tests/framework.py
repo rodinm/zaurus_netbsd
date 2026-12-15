@@ -31,6 +31,7 @@ class QemuVM:
         drive_interface: str = "ide",
         extra_args: Optional[List[str]] = None,
         cwd: Optional[str] = None,
+        attach_sd: bool = True,
     ):
         self.root_dir = Path(cwd or Path(__file__).resolve().parent.parent)
         self.qemu_bin = qemu_bin or self._find_qemu_bin()
@@ -40,6 +41,7 @@ class QemuVM:
         self.drive_path = drive_path or str(profile.IMAGE)
         self.drive_interface = drive_interface
         self.extra_args = extra_args or []
+        self.attach_sd = attach_sd
         self.audio_wav = str(self.root_dir / "build" / "diag" / f"qemu-audio-{os.getpid()}-{id(self)}.wav")
         os.makedirs(os.path.dirname(self.audio_wav), exist_ok=True)
 
@@ -82,7 +84,7 @@ class QemuVM:
             cmd.extend(["-drive", f"file={self.drive_path},if={self.drive_interface},format=raw,snapshot=on,file.locking=off"])
 
         sd_img = self.root_dir / "images" / "zaurus_sd.img"
-        if sd_img.exists():
+        if self.attach_sd and sd_img.exists():
             cmd.extend(["-drive", f"file={sd_img},if=sd,format=raw,snapshot=on,file.locking=off"])
 
         # The emulated WM8750 needs a host audio backend that consumes samples,
@@ -115,11 +117,8 @@ class QemuVM:
         self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
         self._reader_thread.start()
 
-    # In QEMU spitz a large share of boots stall forever with the CPU idle:
-    # most often right after "uhub0" (before "atabus0 at wdc0"), sometimes later
-    # during rc (lost PCMCIA/microdrive interrupt, independent of the console
-    # type). A healthy boot never goes silent for more than a few seconds
-    # before the shell prompt.
+    # Retry for functional tests only. tests.stability measures first attempts
+    # separately so a timer regression cannot hide behind a successful reboot.
     BOOT_DONE_PATTERN = r"zaurus-c860#"
 
     def start_with_retry(self, max_attempts: int = 4, stall_timeout: float = 15.0,

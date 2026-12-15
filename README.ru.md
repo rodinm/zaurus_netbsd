@@ -1,8 +1,10 @@
 # zaurus_os — NetBSD 10.2 для Sharp Zaurus SL-C860
 
-[English version](README.md) · [Скачать образ](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Загрузка с CF](docs/HARDWARE_BOOT.md) · [Руководство пользователя](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.md)
+[English version](README.md) · [Скачать образ](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Загрузка с CF](docs/HARDWARE_BOOT.md) · [Руководство пользователя](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.md)
 
 Загрузите **NetBSD 10.2** на **Sharp Zaurus SL-C860** с карты CompactFlash от 2 ГБ. Штатная прошивка Sharp остаётся в NAND. С клавиатурой удобно работать в терминале с вкладками, а в планшетном режиме можно просматривать файлы и рисовать стилусом.
+
+[Изменения v20261215](docs/RELEASE-20261215.md) · Desktop 2.0, книги и карты без сети, Pocket Unix и исправление определения зарядки на C860.
 
 **PXA255 · 400 MHz · 64 МБ ОЗУ · 640×480 · ATI Imageon W100**
 
@@ -77,7 +79,7 @@
 | Fallout 1 | запускается, медленно (64 МБ — своп) | работает |
 | Плеер, «Настройки», батарея и зарядка | написано, на устройстве ещё не проверено | работает |
 | Выключение через загрузчик Sharp, планшет | написано, на устройстве ещё не проверено | работает (имитация) |
-| Сон с сохранением памяти | Экспериментальный режим, не проверен на C860 и отключён в публичном образе | [Проверки отдельного ядра](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/STR.md) |
+| Сон с сохранением памяти | Экспериментальный режим, не проверен на C860 и отключён в публичном образе | [Проверки отдельного ядра](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/STR.md) |
 | Зависание в «Настройках» при быстрой смене часа | было один раз на устройстве, причина не найдена | не повторилось |
 
 План и все принятые решения — [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -88,7 +90,7 @@
 Образ пишется на CF-карту от 2 ГБ (при первой загрузке он растягивается на всю карту):
 
 ```bash
-xz -dc zaurus_cf_public-20261214.img.xz | sudo dd of=/dev/rdiskN bs=1m
+xz -dc zaurus_cf_public-20261215.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ```
 
 Сначала найдите нужный `N` в `diskutil list`: `dd` перезаписывает весь диск.
@@ -109,7 +111,7 @@ xz -dc zaurus_cf_public-20261214.img.xz | sudo dd of=/dev/rdiskN bs=1m
 
 При **первой загрузке** NetBSD расширит раздел на всю CF-карту и выключит устройство; включите
 его снова, чтобы активировать журнал WAPBL. Подробный чек-лист: [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md).
-Руководство пользователя: [docs/GUIDE.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.md).
+Руководство пользователя: [docs/GUIDE.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.md).
 
 Свои данные игр — в `inbox/` на FAT-разделе карты (читается на любом компьютере): `doom1.wad`,
 `*.nes`, а `master.dat`, `critter.dat` и `data/` Fallout — в `inbox/fallout1/`. NetBSD разберёт их
@@ -221,7 +223,7 @@ core, поэтому правки из `patches/` выложены как ест
 исправляют — в `patches/README.md`.
 
 ## Документы
-- [docs/GUIDE.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.md) — руководство пользователя ([по-английски](https://github.com/rodinm/zaurus_netbsd/blob/v20261214/docs/GUIDE.en.md))
+- [docs/GUIDE.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.md) — руководство пользователя ([по-английски](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md))
 - [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md) — запись карты, загрузка, чек-лист, логи
 - [docs/ROADMAP.md](docs/ROADMAP.md) — этапы и принятые решения
 - [docs/POWER.md](docs/POWER.md) — питание, сон и выключение

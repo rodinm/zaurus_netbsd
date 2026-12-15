@@ -26,6 +26,13 @@ class PreflightValidator:
             "image": self.check_cf_image(),
             "binaries": {
                 "pda_home": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_home"),
+                "pda_personal": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_personal"),
+                "pda_draw": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_draw"),
+                "pda_library": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_library"),
+                "pda_media": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_media"),
+                "pda_unix": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_unix"),
+                "pda_maps": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_maps"),
+                "pda_files": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_files"),
                 "pda_games": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_games"),
                 "pda_player": self.check_elf_binary(self.rootfs_dir / "usr" / "bin" / "pda_player"),
                 "nes": self.check_elf_binary(self.rootfs_dir / "games" / "nes" / "nes"),
@@ -34,6 +41,13 @@ class PreflightValidator:
             },
             "dynamic_libraries": {
                 "pda_home": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_home"),
+                "pda_personal": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_personal"),
+                "pda_draw": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_draw"),
+                "pda_library": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_library"),
+                "pda_media": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_media"),
+                "pda_unix": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_unix"),
+                "pda_maps": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_maps"),
+                "pda_files": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_files"),
                 "pda_games": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_games"),
                 "pda_player": self.check_shared_libraries(self.rootfs_dir / "usr" / "bin" / "pda_player"),
                 "nes": self.check_shared_libraries(self.rootfs_dir / "games" / "nes" / "nes"),
@@ -48,12 +62,26 @@ class PreflightValidator:
         passed = (
             report["image"]["passed"]
             and report["binaries"]["pda_home"]["passed"]
+            and report["binaries"]["pda_personal"]["passed"]
+            and report["binaries"]["pda_draw"]["passed"]
+            and report["binaries"]["pda_library"]["passed"]
+            and report["binaries"]["pda_media"]["passed"]
+            and report["binaries"]["pda_unix"]["passed"]
+            and report["binaries"]["pda_maps"]["passed"]
+            and report["binaries"]["pda_files"]["passed"]
             and report["binaries"]["pda_games"]["passed"]
             and report["binaries"]["pda_player"]["passed"]
             and report["binaries"]["nes"]["passed"]
             and report["binaries"]["nes-accurate"]["passed"]
             and report["binaries"]["doomgeneric"]["passed"]
             and report["dynamic_libraries"]["pda_home"]["passed"]
+            and report["dynamic_libraries"]["pda_personal"]["passed"]
+            and report["dynamic_libraries"]["pda_draw"]["passed"]
+            and report["dynamic_libraries"]["pda_library"]["passed"]
+            and report["dynamic_libraries"]["pda_media"]["passed"]
+            and report["dynamic_libraries"]["pda_unix"]["passed"]
+            and report["dynamic_libraries"]["pda_maps"]["passed"]
+            and report["dynamic_libraries"]["pda_files"]["passed"]
             and report["dynamic_libraries"]["pda_games"]["passed"]
             and report["dynamic_libraries"]["pda_player"]["passed"]
             and report["dynamic_libraries"]["nes"]["passed"]

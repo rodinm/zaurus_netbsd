@@ -1,0 +1,4 @@
+#!/bin/sh
+printf '\033[36mTab\033[0m Complete    \033[36mexit\033[0m Close tab    \033[36mfiles\033[0m Browse\n\n'
+export ENV=/etc/pda-ksh
+exec /bin/ksh -i

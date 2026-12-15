@@ -63,3 +63,56 @@ clean:
 	rm -rf build/rootfs build/obj/apps build/obj/doom build/fat build/diag build/kernels build/.extracted_*
 	rm -rf build/public build/release
 	rm -f images/zaurus_cf.img images/zaurus_cf_public.img
+
+.PHONY: test-stability
+test-stability:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.stability
+
+.PHONY: test-policy test-transfers
+test-policy:
+	mkdir -p build
+	$(CC) -Wall -Wextra -Werror -o build/test-policy tests/idle_policy.c
+	build/test-policy
+
+test-transfers:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.transfers
+
+.PHONY: test-power
+test-power:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.power
+
+.PHONY: power-audit
+power-audit:
+	python3 tests/power_audit.py
+
+# Opt-in only. Requires prepared NetBSD sources and cross tools.
+.PHONY: kernels-str test-str
+kernels-str:
+	./scripts/build_str.sh
+
+test-str:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.str
+
+.PHONY: test-str-regression
+test-str-regression:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.str_regression
+
+.PHONY: test-personal
+test-personal:
+	mkdir -p build
+	$(CC) -Wall -Wextra -Werror -o build/test-personal tests/personal_store.c -lsqlite3
+	build/test-personal
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.personal
+
+.PHONY: test-media
+test-media:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.media
+
+.PHONY: test-pocket
+test-pocket:
+	python3 scripts/package_pocket.py
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.pocket
+
+.PHONY: test-str-gui
+test-str-gui:
+	ZAURUS_PROFILE=home python3 -m tests.str_gui

@@ -11,6 +11,8 @@ component built from patched code.
 
 | Component | Version | Licence | Where in the image | Source |
 |---|---|---|---|---|
+| libxmp-lite | 4.6.2 | MIT | pda_player, libxmp-LICENSE | https://github.com/libxmp/libxmp/releases/tag/libxmp-4.6.2 |
+| stb_image | 2.34 | public domain option | pda_media and pda_library | https://github.com/nothings/stb (apps/player/stb_image.h) |
 | NetBSD (kernel, base system, X11) | 10.2 | BSD-style; some GPL/LGPL programs in the base system | everywhere | NetBSD 10.2 source sets: https://cdn.netbsd.org/pub/NetBSD/NetBSD-10.2/source/sets/ ; our kernel patches: `patches/*.patch` |
 | zboot, zbsdmod | NetBSD 10.2 | BSD | FAT: `zboot`, `zbsdmod.o` | NetBSD sources (`sys/arch/zaurus/stand`), `patches/kernel-zbsdmod-safe-kernel-copy.patch` |
 | SDL | 1.2.15 | LGPL 2.1 | `/usr/pkg/lib/libSDL*` | https://www.libsdl.org/release/SDL-1.2.15.tar.gz + `patches/sdl/` |
@@ -42,3 +44,13 @@ non-commercial use only.
   are under GPL 2 like QEMU itself.
 - **The NetBSD toolchain** (`build/tools`) is built from the NetBSD sources and used
   only on the build machine.
+
+## World.mbtiles
+
+Derived from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+public domain country polygons, 1:110m, version 5.1.2. Boundaries are
+for overview only. To rebuild with Python and Pillow, download
+[the source GeoJSON](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_admin_0_countries.geojson)
+as world.json (SHA-256 6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f).
+Run `python3 scripts/prepare_maps.py world.json World.mbtiles --world`
+with a new output path. The bundled atlas covers zoom levels 1–4.

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Monotonic time, not the wall clock. Break the discharge estimate on AC,
+# missing data or gaps. APM percentages are not measurements of current.
+dir=/tmp/pda-state
+case ${1-} in
+    log) cat "$dir/power.csv"; exit ;;
+    prepare)
+        echo 'Read-only C860 power diagnostics'
+        uname -a
+        sysctl hw.model hw.physmem hw.zkbd.position hw.zkbd.hinge hw.zapm
+        apm
+        mount
+        swapctl -l
+        dmesg | grep -E 'w100|pxa|wd0|pcmcia|zaudio|zkbd|ztp|zapm'
+        exit ;;
+    '') ;;
+    *) echo 'Usage: pda-power [log|prepare]' >&2; exit 2 ;;
+esac
+if [ -r "$dir/policy" ]; then
+    awk '
+    function duration(t) {return t>0 ? t "s" : "never"}
+    NF==6 {
+        printf "Display policy %s   Lid %s   Active profile %s\n", $1, ($6 ? "closed" : "open"), ($2==2 ? "Max" : ($2==1 ? "Eco" : "Normal"))
+        printf "Dim %s   Backlight off %s   Shutdown %s\n",duration($3),duration($4),duration($5)
+    }' "$dir/policy"
+fi
+cycles=$(sysctl -n hw.str.cycles 2>/dev/null)
+echo "Auto sleep disabled    STR ${cycles:+manual, cycles }${cycles:-unavailable}"
+set -- "$dir/power.csv"
+if [ -r "$dir/previous.csv" ]; then set -- "$dir/previous.csv" "$@"; fi
+awk -F, '
+$1 ~ /^[0-9]+$/ && NF == 11 {
+    if (last && $1 >= last && $1-last <= 90) {
+        dt=$1-last
+        if (closed) lid+=dt
+        if (dark) off+=dt
+        else if (dim) low+=dt
+        else active+=dt
+        if (bat && $3==0) battery+=dt
+    } else start=0
+    last=$1; pct=$4; ac=$3; bat=(ac==0); closed=($5==3); dark=($6=="off"); dim=($6=="dim")
+    if (!bat || pct<0) start=0
+    else if (!start) {start=last; initial=pct}
+}
+END {
+    if (!last) {print "No samples yet"; exit 1}
+    printf "Uptime %dh %02dm    Sampled on battery %dm\n", last/3600,last/60%60,battery/60
+    printf "Display on %ds   Dim %ds   Off %ds   Lid closed %ds\n",active,low,off,lid
+    printf "Power %s    Battery %s\n", (ac==1 ? "AC" : (bat ? "battery" : "unknown")), (pct>=0 ? pct "%" : "unknown")
+    if (start && last-start>=600 && initial>pct)
+        printf "Recent drain ~%.1f percentage points/h (%dm)\n",3600*(initial-pct)/(last-start),(last-start)/60
+    else print "Drain needs 10+ min on battery and a level drop."
+}' "$@"
