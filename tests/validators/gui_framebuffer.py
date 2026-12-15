@@ -1,5 +1,5 @@
 """
-Live GUI & Framebuffer Validator for NetBSD Zaurus OS Builds.
+Live GUI & Framebuffer Validator for reTTYx Builds.
 Boots the QEMU kernel (netbsd-ZAURUS_QEMU, desktop on the LCD), verifies automatic
 GUI startup without user input, validates framebuffer color palettes, and
 tests interactive UI application launching (xterm / NES picker) via QEMU monitor.

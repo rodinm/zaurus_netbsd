@@ -1,3 +1,3 @@
 """
-Validators package for NetBSD Zaurus OS Build Verification Framework.
+Validators package for reTTYx Build Verification Framework.
 """

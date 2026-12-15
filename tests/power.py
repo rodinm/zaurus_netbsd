@@ -91,7 +91,10 @@ def exercise(vm, monitor):
         if not re.search(pattern, text, re.MULTILINE):
             raise RuntimeError(text)
 
-    expect("pda-power", r"^Uptime .*Sampled on battery")
+    report = command("ENV=/etc/pda-ksh /bin/sh /usr/bin/pda-power")
+    if "bind: not found" in report or "Uptime (awake)" not in report:
+        raise RuntimeError(report)
+    expect("ENV=/etc/pda-ksh /bin/ksh -ic 'bind'", r"^\^I = complete-list")
     command("printf 'dim_after=0\\nbacklight_off_after=0\\npoweroff_after=0\\n' >/etc/pda_idle.conf;"
             " pkill -HUP -x '(.*/)?pda_idle'")
     expect("echo 3 >/var/run/pda_position; sleep 3; pda-power", "^Display policy off +Lid closed")
@@ -142,10 +145,12 @@ def exercise(vm, monitor):
            "grep '^Uptime' $d/battery.txt && pda-session show", r"^Uptime .*Sampled on battery")
     expect("pda-session show", "^0 1$" if profile.PUBLIC else "^2 1$")
     command("mkdir /tmp/sample; sed 's|^dir=.*|dir=/tmp/sample|' /usr/bin/pda-power >/tmp/report")
-    command("awk 'BEGIN {for (i=0;i<=10;i++) print 60+i*60 \",0,0,\" 90-int(i/5) \",3,off,0,0,0,0,0\"}' "
+    command("awk 'BEGIN {for (i=0;i<=10;i++) print 60+i*60 \",\" 60+i*60 \",0,\" 90-int(i/5) \",3,off,0,0,0,0,0\"}' "
             ">/tmp/sample/power.csv")
     expect("sh /tmp/report", r"^Recent drain ~12\.0 percentage points/h")
-    expect("echo '720,0,1,88,0,on,0,0,0,0,0' >>/tmp/sample/power.csv; sh /tmp/report",
+    expect("echo '720,1328,0,85,0,on,0,0,0,0,0' >>/tmp/sample/power.csv; sh /tmp/report",
+           "^Drain needs")
+    expect("echo '780,1388,1,85,0,on,0,0,0,0,0' >>/tmp/sample/power.csv; sh /tmp/report",
            "^Drain needs")
 
 

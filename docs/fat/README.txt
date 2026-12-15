@@ -1,4 +1,4 @@
-zaurus_os - NetBSD 10.2 for Sharp Zaurus SL-C860
+reTTYx - NetBSD 10.2 for Sharp Zaurus SL-C860
 ==================================================
 
 This FAT partition ("ZAURUS") is readable on the Zaurus, a Mac and Windows.

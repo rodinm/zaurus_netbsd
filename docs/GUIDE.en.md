@@ -1,4 +1,6 @@
-# zaurus_os — user guide (Sharp Zaurus SL-C860)
+# reTTYx — user guide (Sharp Zaurus SL-C860)
+
+The reTTYx splash appears for up to 1.5 seconds when X11 starts. Tap or press a key to skip it. Run `touch /etc/rettyx-nosplash` to disable it at the next X11 startup. Remove the file to restore it.
 
 NetBSD 10.2 with a handheld desktop: games (Doom, Fallout, NES), files, a terminal,
 music. The CF card has a FAT partition "ZAURUS" (readable on a Mac or a PC) and a
@@ -117,6 +119,11 @@ The catalog shows Doom, Fallout and all NES games in `/games/roms`. Favourites c
 first (F, or touch the right end of the line), then recent games, then the rest. A SAVE
 mark — the game has a saved game. A grey line — the game's data is missing: the bottom
 line says what to add.
+- **Video** or **V** cycles the preference for future launches. The header shows the
+  selection saved in `/games/.state`. **Classic** is the default. **Performance** tries
+  320×240 with panel doubling. **Smooth** tries two pages on the experimental W100 kernel.
+  **Auto** uses one page only after the new driver verifies the chip. Games keep their
+  normal output when QVGA is unavailable. Fallout stays at 640×480. Quit QVGA games before sleep.
 - **Catalog keys**: up/down — choose, left/right — pages, Enter — play, F — favourite,
   Cancel or Q — back. With the stylus: touch a game, touch it again to play.
 - **Doom**: the public image comes with Freedoom: Phase 1, free game data for the Doom
@@ -178,7 +185,11 @@ On the Home page press 5 and use Left/Right on the last row (Battery Eco).
 Off keeps the configured timers. Eco caps dim and backlight timers at 15 and
 60 seconds on battery. Max caps them at 10 and 30 seconds. Press B on the
 desktop for the active profile and effective timers. Normal means no caps.
-STR manual indicates an experimental kernel. Automatic suspend is disabled. Never and shorter intervals are preserved. Allow up
+STR manual indicates a manual-only kernel. On the C860 STR build with
+automatic sleep, short Power suspends and wakes. Open the lid and press Power.
+Settings offers Sleep after (5 minutes) and Lid sleep after (3 seconds).
+Never disables each timer separately. Disable both during transfers.
+Sleep requires battery power, at least 40% charge and the player closed. Never and shorter intervals are preserved. Allow up
 to a minute for charger changes. Input wakes the screen. Programs continue
 running and the shutdown timeout is unchanged.
 

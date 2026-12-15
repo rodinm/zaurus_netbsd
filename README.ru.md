@@ -1,6 +1,10 @@
-# zaurus_os — NetBSD 10.2 для Sharp Zaurus SL-C860
+# reTTYx · Pocket UNIX — NetBSD 10.2 для Sharp Zaurus SL-C860
 
 [English version](README.md) · [Скачать образ](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Загрузка с CF](docs/HARDWARE_BOOT.md) · [Руководство пользователя](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.md)
+
+![reTTYx · Pocket UNIX](docs/screenshots/rettyx.png)
+
+**reTTYx** — новое имя сборки NetBSD для Sharp Zaurus (ранее `zaurus_os`). [Руководство для текущей ветки](docs/GUIDE.md).
 
 Загрузите **NetBSD 10.2** на **Sharp Zaurus SL-C860** с карты CompactFlash от 2 ГБ. Штатная прошивка Sharp остаётся в NAND. С клавиатурой удобно работать в терминале с вкладками, а в планшетном режиме можно просматривать файлы и рисовать стилусом.
 
@@ -18,7 +22,7 @@
 | **Игры** | **Настройки** |
 | ![Freedoom, тестовый ROM и игры, для которых нужны свои данные](docs/screenshots/games.png) | ![Часы, яркость, громкость и энергосбережение](docs/screenshots/settings.png) |
 
-Снимки сделаны в QEMU на публичной сборке **v20261214**. Нажмите на снимок, чтобы открыть его в исходном разрешении 640×480.
+Заставка, рабочий стол и каталог игр сняты в QEMU с новой оболочкой reTTYx. Остальные снимки показывают v20261214. В скачиваемом образе v20261215 ещё прежнее оформление.
 
 - **Sketch** — нажмите **D** или коснитесь Sketch. Можно выбрать цвет и толщину пера, отменить штрих и сохранить BMP в папку `Sketches/` на FAT-разделе.
 - **Терминал** — **Tab** дополняет команды и пути. **Ctrl+T** открывает вкладку, **Ctrl+N** и **Ctrl+P** переключают вкладки.
@@ -86,7 +90,7 @@
 
 ## Готовый образ
 
-В выпусках лежат `zaurus_cf_public-<версия>.img.xz`, ядро C860 и исходники.
+В v20261215 лежат `zaurus_cf_public-20261215.img.xz`, ядро C860 и исходники.
 Образ пишется на CF-карту от 2 ГБ (при первой загрузке он растягивается на всю карту):
 
 ```bash
@@ -142,7 +146,7 @@ xz -dc zaurus_cf_public-20261215.img.xz | sudo dd of=/dev/rdiskN bs=1m
 
 ## Сборка
 
-Для сборки версии со скриншотов используйте [исходники v20261214](https://github.com/rodinm/zaurus_netbsd/tree/v20261214).
+Для сборки опубликованной версии используйте [исходники v20261215](https://github.com/rodinm/zaurus_netbsd/tree/v20261215).
 
 Нужны macOS, Xcode Command Line Tools, Homebrew-пакеты для QEMU и **том, различающий регистр букв**
 (исходники NetBSD на обычном томе macOS не собираются), вне iCloud:

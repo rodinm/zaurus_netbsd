@@ -1,9 +1,10 @@
 """
-QEMU VM Automation and Testing Framework for NetBSD Zaurus OS.
+QEMU VM Automation and Testing Framework for reTTYx.
 Provides safe subprocess management, non-blocking asynchronous output capture,
 pattern matching with timeouts, and clean teardown.
 """
 
+import atexit
 import os
 import re
 import sys
@@ -114,6 +115,7 @@ class QemuVM:
             preexec_fn=os.setsid,
         )
 
+        atexit.register(self.stop)
         self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
         self._reader_thread.start()
 
@@ -331,6 +333,7 @@ class QemuVM:
             except Exception:
                 pass
 
+        atexit.unregister(self.stop)
         self.proc = None
         if not os.environ.get("QEMU_KEEP_AUDIO"):
             try:

@@ -1,7 +1,8 @@
-# zaurus_os — NetBSD 10.2 image for the Sharp Zaurus SL-C860.
+# reTTYx — NetBSD 10.2 image for the Sharp Zaurus SL-C860.
 # Every step is a script in scripts/; each one skips work that is already done.
 #
 #   make            everything: QEMU, sources, sets, toolchain, sysroot, kernels, image
+#   make image TRIAL_BUILD=1    validate a disposable image, keep existing CF image
 #   make public     the image for publishing: no gamedata/, Freedoom, UTC
 #                   -> images/zaurus_cf_public.img (the home image stays as it is)
 #   make release    public image + kernel + sources -> build/release/<date>/ (VERSION=)
@@ -116,3 +117,51 @@ test-pocket:
 .PHONY: test-str-gui
 test-str-gui:
 	ZAURUS_PROFILE=home python3 -m tests.str_gui
+
+.PHONY: w100 test-w100
+w100:
+	./scripts/build_w100.sh
+
+test-w100:
+	mkdir -p build/w100
+	$(CC) -Wall -Werror -O2 tests/w100_engine.c -o build/w100/test
+	build/w100/test
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.w100_qemu
+
+.PHONY: w100-x11 test-w100-x11
+w100-x11:
+	./scripts/build_w100_x11.sh
+
+test-w100-x11: w100-x11
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.w100_x11
+
+.PHONY: w100-sdl test-w100-sdl
+w100-sdl:
+	W100_SDL_TRIAL=1 ./scripts/04_build_libs.sh sdl2
+	W100_SDL_TRIAL=1 ./scripts/04_build_libs.sh sdl12
+	./scripts/cross-cc.sh -Wall -Werror -Iexperimental/w100 -O2 tests/w100_sdl.c -o build/w100/sdl-model -lX11
+
+test-w100-sdl: w100-sdl
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.w100_sdl
+
+.PHONY: test-w100-pages
+test-w100-pages:
+	mkdir -p build/w100
+	$(CC) -Wall -Werror -O2 tests/w100_pages.c -o build/w100/pages-host
+	build/w100/pages-host
+	./scripts/cross-cc.sh -Wall -Werror -O2 tests/w100_pages.c -o build/w100/pages-arm
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.w100_pages
+
+.PHONY: test-game-video
+test-game-video:
+	mkdir -p build/w100/games-test
+	$(CC) -O2 -Wall -Werror tests/game_video.c -o build/w100/gv-test
+	build/w100/gv-test
+	$(CC) -O2 -Wall -Werror tests/w100_flip.c -o build/w100/flip-test
+	build/w100/flip-test
+	./scripts/cross-cc.sh -O2 -Wall -Werror tests/game_video.c -o build/w100/games-test/model
+	./scripts/cross-cc.sh -O2 apps/pda/pda_games.c -o build/w100/games-test/pda_games -lX11
+	ROOTFS_DIR="$(CURDIR)/build/w100/games-test" ./scripts/build_doom.sh
+	ROOTFS_DIR="$(CURDIR)/build/w100/games-test" ./scripts/build_infones.sh
+	ROOTFS_DIR="$(CURDIR)/build/w100/games-test" ./scripts/build_nes.sh
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.game_video

@@ -23,6 +23,10 @@ LIBS=("$@")
 [ ${#LIBS[@]} -gt 0 ] || LIBS=(sdl12 sdl2)
 
 [ -f "${SYSROOT}/.done" ] || { echo "Error: no sysroot, run ./scripts/04_make_sysroot.sh"; exit 1; }
+if [[ ${W100_SDL_TRIAL:-0} == 1 ]]; then
+    WORK_DIR="$ROOT_DIR/build/w100/sdl-build"
+    PKGROOT="$ROOT_DIR/build/w100/sdl"
+fi
 mkdir -p "${DL_DIR}" "${WORK_DIR}" "${PKGROOT}"
 
 # Cross environment for autoconf projects
@@ -55,6 +59,9 @@ unpack() {  # unpack <tarball> -> prints source dir
 
 add_zaurusfb() {   # add_zaurusfb <patch name>: direct frame-buffer output (patches/sdl)
     cp "${ROOT_DIR}"/patches/sdl/SDL_zaurusfb.[ch] src/video/x11/
+    cp "$ROOT_DIR"/experimental/w100/{game_video,bench,pages}.h src/video/x11/
+    cp "$ROOT_DIR/patches/sdl/w100_present.inc" src/video/x11/
+    export CFLAGS="$CFLAGS -DZAURUS_W100_SDL"
     patch -p1 -s < "${ROOT_DIR}/patches/sdl/$1" || { echo "Error: patches/sdl/$1 does not apply"; exit 1; }
 }
 
@@ -115,11 +122,19 @@ build_sdl12() {
 up_to_date() {   # up_to_date <name> <a file it installs>
     local f
     [ -f "${WORK_DIR}/.$1.done" ] && [ -e "${PKGROOT}/usr/pkg/lib/$2" ] || return 1
-    for f in "${BASH_SOURCE[0]}" "${ROOT_DIR}"/patches/sdl/*; do
+    for f in "${BASH_SOURCE[0]}" "${ROOT_DIR}"/patches/sdl/* "${ROOT_DIR}"/experimental/w100/*.h; do
         [ "${WORK_DIR}/.$1.done" -nt "${f}" ] || return 1
     done
 }
 
+if [[ ${W100_SDL_TRIAL:-0} == 1 ]]; then
+    if [[ ${1:-} == sdl2 ]]; then ( build_sdl2 ); exit 0; fi
+    tar -xzf "$(fetch https://www.libsdl.org/release/SDL2-2.30.9.tar.gz \
+        24b574f71c87a763f50704bbb630cbe38298d544a1f890f099a4696b1d6beba4)" \
+        -C "$WORK_DIR" SDL2-2.30.9/build-scripts/config.sub
+    ( build_sdl12 )
+    exit 0
+fi
 for lib in "${LIBS[@]}"; do
     case "${lib}" in
     sdl2)  so=libSDL2.so ;;

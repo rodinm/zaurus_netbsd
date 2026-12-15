@@ -20,6 +20,15 @@ poll_battery(struct battery_poll *p, time_t now, int (*read_power)(int *))
 	return p->on_battery && empty;
 }
 
+/* On external power detect unplug before the shortest Eco dim timer.
+ * Keep the normal sampling rate on battery and with the screen off. */
+static inline void
+watch_unplug(struct battery_poll *p, time_t now, int ac, int eco, int lit)
+{
+	if (ac == 1 && (eco == 1 || eco == 2) && lit && p->next > now + 5)
+		p->next = now + 5;
+}
+
 /* Keep "never" and any shorter user timeout. */
 static inline long
 eco_limit(long seconds, long limit, int eco)

@@ -1,5 +1,5 @@
 """
-Pre-flight Static & ABI Validator for NetBSD Zaurus OS Builds.
+Pre-flight Static & ABI Validator for reTTYx Builds.
 Performs ultra-fast (<0.5s) static verification of compiled ELF binaries,
 NetBSD OS identity notes, dynamic library resolution, and system configurations.
 """
@@ -17,7 +17,7 @@ class PreflightValidator:
 
     def __init__(self, root_dir: Path):
         self.root_dir = root_dir
-        self.cf_img = profile.IMAGE
+        self.cf_img = Path(os.environ.get("ZAURUS_PREFLIGHT_IMAGE", profile.IMAGE))
         self.rootfs_dir = profile.ROOTFS
 
     def run_all(self) -> Dict[str, Any]:

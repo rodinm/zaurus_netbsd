@@ -1,0 +1,16 @@
+--- zkbd.c
++++ str_zkbd.c
+@@ -751,6 +751,13 @@
+ zkbd_power_key(struct zkbd_softc *sc, int down)
+ {
+ 
++#ifdef STR_BOXER
++	/* Do not turn a wake key into another sleep or a held shutdown. */
++	extern bool str_power_button(bool, bool);
++	if (!down) callout_stop(&sc->sc_power_ch);
++	if (str_power_button(down, sc->sc_power_long))
++		return;
++#endif
+ 	if (down) {
+ 		sc->sc_power_long = false;
+ 		callout_schedule(&sc->sc_power_ch, ZKBD_POWER_HOLD);

@@ -64,7 +64,7 @@ Version: ${VERSION}
 Architecture: arm
 Priority: optional
 Section: Applications
-Maintainer: zaurus_os
+Maintainer: reTTYx
 Description: ${desc}
 EOF
     if [ -n "${postinst}" ]; then
@@ -116,7 +116,7 @@ fi'
 AUTOBOOT_POSTINST="${QPE_UNHOOK}
 cat > ${RC5} << 'EOF'
 #!/bin/sh
-# zaurus_os (netbsd-autoboot.ipk): NetBSD from the CF card right after the card
+# reTTYx (netbsd-autoboot.ipk): NetBSD from the CF card right after the card
 # service, before network, USB and Qtopia; no card or NOAUTO on it: Sharp ROM
 [ \"\$1\" = start ] && [ -x /home/QtPalmtop/bin/netbsd-autoboot ] && /home/QtPalmtop/bin/netbsd-autoboot
 exit 0

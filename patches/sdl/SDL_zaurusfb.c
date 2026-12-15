@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include "SDL_zaurusfb.h"
+#include "game_video.h"
 
 static struct {
 	int state;		/* 0 not tried yet, 1 frame buffer mapped, -1 not usable */
@@ -45,7 +46,7 @@ static struct {
 	Window win;		/* the window shown directly (one), None if none */
 	SDL_ZaurusFB_Translate translate;
 	const uint8_t *pixels;	/* its image */
-	int pitch, w, h;
+	int pitch, w, h, fullscreen;
 	uint32_t *shown;	/* what the frame buffer shows of it, w / 2 words a line */
 	int x, y, placed;	/* place on the screen; placed: x, y are known */
 	int full;		/* the X server drew over it: write all of it */
@@ -74,9 +75,17 @@ debug(const char *why)
 	last = why;
 }
 
+#ifdef ZAURUS_W100_SDL
+#include "w100_present.inc"
+#endif
+
 static void
 report(void)
 {
+#ifdef ZAURUS_W100_SDL
+    if (accel.enabled || accel.fills || accel.copies)
+        fprintf(stderr,"SDL W100 fills=%lu copies=%lu\n",accel.fills,accel.copies);
+#endif
 	if (z.updates > 0)
 		fprintf(stderr, "SDL: %lu updates straight into the frame buffer "
 		    "(%lu lines, %lu KB)\n", z.updates, z.lines, z.words / 256);
@@ -117,13 +126,16 @@ open_fb(void)
 	z.fb_w = info.width;
 	z.fb_h = info.height;
 	z.state = 1;
+#ifdef ZAURUS_W100_SDL
+    w100_open(fd);
+#endif
 	atexit(report);
 	return 1;
 }
 
 void
 SDL_ZaurusFB_Window(Display *dpy, Window win, SDL_ZaurusFB_Translate translate,
-    const void *pixels, int pitch, int w, int h, int bpp)
+    const void *pixels, int pitch, int w, int h, int bpp, int fullscreen)
 {
 	int scr = DefaultScreen(dpy);
 
@@ -132,6 +144,7 @@ SDL_ZaurusFB_Window(Display *dpy, Window win, SDL_ZaurusFB_Translate translate,
 		return;
 	}
 	SDL_ZaurusFB_Forget(z.win);
+	z.fullscreen = fullscreen;
 	if (bpp != 16 || (pitch & 3) != 0 || (w & 1) != 0) {
 		debug("window not 16 bits per pixel or odd width");
 		return;
@@ -166,6 +179,7 @@ SDL_ZaurusFB_Forget(Window win)
 {
 	if (win == None || win != z.win)
 		return;
+	gv_stop();
 	free(z.shown);
 	z.shown = NULL;
 	z.pixels = NULL;
@@ -197,6 +211,10 @@ write_rect(int rx, int ry, int rw, int rh, int all)
 		rh = z.fb_h - z.y - ry;
 	if (rw <= 0 || rh <= 0)
 		return;
+#ifdef ZAURUS_W100_SDL
+	if (z.state < 0 || (accel.enabled && w100_present(rx,ry,rw,rh,all)))
+		return;
+#endif
 	w0 = rx / 2;
 	w1 = (rx + rw - 1) / 2;
 	for (y = ry; y < ry + rh; y++) {
@@ -228,7 +246,7 @@ SDL_ZaurusFB_Usable(void)
 	Window child;
 	int x, y;
 
-	if (z.win == None)
+	if (z.win == None || z.state < 0)
 		return 0;
 	if (z.vis_win != z.win || !z.unobscured) {
 		debug(z.vis_win != z.win ? "no VisibilityNotify for the window yet" :
@@ -250,10 +268,18 @@ SDL_ZaurusFB_Usable(void)
 		debug("window partly off the screen or at an odd x");
 		return 0;
 	}
+	if (z.fullscreen && !z.force && z.w <= WB_PITCH && z.h <= WB_LINES &&
+	    gv_present((const uint16_t *)z.pixels, z.w, z.h, z.pitch / 2, 0)) {
+		z.full = 1;
+		z.updates++;
+		return 1;
+	}
 	if (z.full) {
 		debug("writing the window straight into the frame buffer");
 		write_rect(0, 0, z.w, z.h, 1);
 		z.full = 0;
+		if (z.state < 0)
+			return 0;
 	}
 	z.updates++;
 	return 1;
@@ -262,7 +288,7 @@ SDL_ZaurusFB_Usable(void)
 void
 SDL_ZaurusFB_Rect(int x, int y, int w, int h)
 {
-	write_rect(x, y, w, h, 0);
+	if (!gv) write_rect(x, y, w, h, 0);
 }
 
 void
@@ -283,6 +309,7 @@ SDL_ZaurusFB_Event(const XEvent *ev)
 	case VisibilityNotify:
 		z.vis_win = ev->xvisibility.window;
 		z.unobscured = ev->xvisibility.state == VisibilityUnobscured;
+		if (!z.unobscured || z.vis_win != z.win) gv_stop();
 		z.full = 1;
 		if (debugging())
 			fprintf(stderr, "SDL: frame buffer: window 0x%lx %s\n",
@@ -293,8 +320,10 @@ SDL_ZaurusFB_Event(const XEvent *ev)
 	case UnmapNotify:
 		if (ev->xunmap.window == z.vis_win)
 			z.unobscured = 0;
+		if (!z.unobscured) gv_stop();
 		break;
 	case ConfigureNotify:		/* moved or resized (SDL 1.2: its parent) */
+		gv_stop();
 		z.placed = 0;
 		z.full = 1;
 		break;

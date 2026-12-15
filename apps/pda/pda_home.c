@@ -124,6 +124,8 @@ static void pin(int app) {
 enum { POWER_MENU=1, SLEEP_CHECK, SLEEP_READY, SLEEP_REPORT };
 static int confirm_power, sleep_seconds, sleep_error, sleep_mode, sleep_elapsed, sleep_blocked;
 
+static int timed_wake;
+
 static int str_value(const char *key) {
     int v;
     size_t n=sizeof(v);
@@ -150,6 +152,46 @@ static int sleep_input_released(void) {
     return 0;
 }
 
+/* A preview only. The kernel checks again during mode 3. */
+static int sleep_gate(void) {
+    char sample[96]={0};
+    size_t len=sizeof(sample);
+    if (sysctlbyname("hw.str.power",sample,&len,NULL,0)<0)
+        return errno==ENOENT ? 0 : 1; /* spitz has no Boxer ADC */
+    const char *gate=strstr(sample," gate=");
+    if (!gate || gate[6]<'0' || gate[6]>'6' || gate[7]) return 1;
+    return gate[6]-'0';
+}
+
+/* Retain the last manual attempt even if resume never reaches userspace.
+ * Never leave a log descriptor open across suspend. */
+static void sleep_log(int before, int err) {
+    char path[128];
+    FILE *dir=fopen("/var/run/exchange.logdir","r");
+    if (!dir) return;
+    int ok=fgets(path,sizeof(path),dir)!=NULL;
+    fclose(dir);
+    if (!ok || strncmp(path,"/exchange/logs/",15)) return;
+    size_t n=strcspn(path,"\n");
+    if (n<=15 || path[n]!='\n' || 15+strspn(path+15,"0123456789-")!=n) return;
+    path[n]=0;
+    if (strlcat(path,"/str.txt",sizeof(path))>=sizeof(path)) return;
+    FILE *out=fopen(path,before?"w":"a");
+    if (!out) return;
+    fprintf(out,"%s time=%lld errno=%d",before?"request":"return",(long long)time(NULL),err);
+    static const char *keys[]={"interval","attempts","cycles","result","blocked","failed_phase",
+        "step","frozen","resumed","verified","elapsed","wake"};
+    for (size_t i=0;i<sizeof(keys)/sizeof(keys[0]);i++) {
+        char key[48];
+        snprintf(key,sizeof(key),"hw.str.%s",keys[i]);
+        fprintf(out," %s=%d",keys[i],str_value(key));
+    }
+    fputc('\n',out);
+    fflush(out);
+    fsync(fileno(out));
+    fclose(out);
+}
+
 static const char *sleep_reason(void) {
     if (!sleep_mode)
         return sleep_error==ECANCELED ? TR("Release keys and stylus","Отпустите клавиши и стилус") :
@@ -170,8 +212,23 @@ static const char *sleep_reason(void) {
     }
 }
 
+/* Offer longer RTC intervals only after a timed wake in this boot. */
+static void next_alarm(void) {
+    if (!timed_wake || confirm_power!=POWER_MENU) return;
+    static const int presets[]={10,60,300,600,1800};
+    int seconds=10;
+    for (size_t i=0;i<sizeof(presets)/sizeof(presets[0]);i++)
+        if (presets[i]>sleep_seconds) { seconds=presets[i]; break; }
+    if (sysctlbyname("hw.str.interval",NULL,NULL,&seconds,sizeof(seconds))<0) {
+        XBell(g_dpy,0);
+    }
+    sleep_seconds=str_value("hw.str.interval");
+}
+
 /* An explicit request from the foreground dashboard. No automatic trigger. */
 static void sleep_action(void) {
+    int quick=confirm_power==POWER_MENU && timed_wake && sleep_seconds>0;
+    if (quick) confirm_power=SLEEP_CHECK;
     if (confirm_power==POWER_MENU && sleep_seconds>0) {
         confirm_power=SLEEP_CHECK;
         return;
@@ -197,9 +254,11 @@ static void sleep_action(void) {
             sleep_error=EAGAIN;
             return;
         }
+        if (mode==3) sleep_log(1,0);
         XSync(g_dpy,False);
         int rc=sysctlbyname("hw.str.request",NULL,NULL,&mode,sizeof(mode));
         int err=rc<0?errno:0;
+        if (mode==3) sleep_log(0,err);
         if (err!=(mode==4?ECANCELED:0) || str_value("hw.str.frozen")!=0 ||
             str_value("hw.str.phase")!=0 || str_value("hw.str.result")!=err ||
             (mode==3 && (str_value("hw.str.resumed")!=1 ||
@@ -210,7 +269,14 @@ static void sleep_action(void) {
             return;
         }
     }
-    if (check) confirm_power=SLEEP_READY;
+    if (check && (sleep_blocked=sleep_gate())!=0) {
+        sleep_error=EBUSY;
+        return;
+    }
+    if (check) {
+        confirm_power=SLEEP_READY;
+        if (quick) sleep_action(); /* repeat input and player checks before mode 3 */
+    }
     else sleep_elapsed=str_value("hw.str.elapsed");
 }
 static int term_size = 1;
@@ -462,6 +528,10 @@ static void render_dashboard(void) {
 
         fill_rect(c->x, c->y, c->w, c->h, is_sel ? c_card_sel : c_card_bg);
         draw_rect(c->x, c->y, c->w, c->h, is_sel ? 3 : 1, is_sel ? UI_ACCENT : c_border);
+        if (is_sel) {
+            fill_rect(c->x+3,c->y+3,c->w-6,2,UI_ACCENT);
+            fill_rect(c->x+c->w-43,c->y,40,5,UI_MINT);
+        }
         int app = app_at(i), mid = c->x + c->w/2;
         if (app < 0) {
             if (!i) draw_string(c->x+12,c->y+72,page == RUNNING ?
@@ -516,7 +586,12 @@ static void render_dashboard(void) {
     for (int i=0;i<7;i++) {
         int t=strip[i];
         const char *label=t==PERSONAL && portrait?TR("PIM","Личное"):tabs[t][russian];
-        ui_button(i*ui_w/7,ui_h-44,ui_w/7,44,label,t==page);
+        int x=i*ui_w/7, width=(i+1)*ui_w/7-x;
+        if (t==page) {
+            fill_rect(x,ui_h-42,width,42,UI_FOCUS);
+            fill_rect(x,ui_h-42,width,3,UI_MINT);
+        }
+        draw_string(x+width/2-4*cells(label),ui_h-28,label,t==page ? UI_MINT : UI_TEXT,1);
     }
     if (!portrait && (page==RUNNING || (page==HOME && resume_action<0)))
         draw_string(226,16,TR("Ctrl+Tab  Apps","Ctrl+Tab  Окна"),UI_MUTED,1);
@@ -535,19 +610,35 @@ static void render_dashboard(void) {
         draw_rect(x-220,y-120,440,240,2,UI_MINT);
         draw_string(x-196,y-99,title,c_text,2);
         if (menu) {
-            if (sleep_seconds>0)
-                ui_button(x-196,y-48,392,48,TR("S   Sleep (experimental)","S   Сон (эксперимент)"),0);
-            draw_string(x-196,y+14,TR("Y turns off the device","Y выключает устройство"),c_dim,1);
+            if (timed_wake) {
+                ui_button(x-196,y-48,236,48,TR("S   Sleep","S   Сон"),0);
+                snprintf(buf,sizeof(buf),TR("T  %d s","T  %d с"),sleep_seconds);
+                ui_button(x+52,y-48,144,48,buf,0);
+                ui_button(x-196,y+4,392,44,TR("C   Diagnostics","C   Диагностика"),0);
+            } else {
+                if (sleep_seconds>0)
+                    ui_button(x-196,y-48,392,48,TR("S   Sleep (experimental)","S   Сон (эксперимент)"),0);
+                draw_string(x-196,y+14,TR("Y turns off the device","Y выключает устройство"),c_dim,1);
+            }
         } else if (report) {
             if (sleep_error) {
-                snprintf(buf,sizeof(buf),"Mode %d    errno %d",sleep_mode,sleep_error);
+                if (sleep_mode==2 && sleep_blocked)
+                    snprintf(buf,sizeof(buf),"%s",TR("Power check","Проверка питания"));
+                else snprintf(buf,sizeof(buf),"Mode %d    errno %d",sleep_mode,sleep_error);
                 draw_string(x-196,y-45,buf,UI_ACCENT,1);
                 draw_string(x-196,y-15,sleep_reason(),c_text,1);
                 draw_string(x-196,y+15,"sysctl hw.str",c_dim,1);
             } else {
                 snprintf(buf,sizeof(buf),"STR    %d s    #%d",sleep_elapsed,str_value("hw.str.cycles"));
                 draw_string(x-196,y-36,buf,UI_MINT,1);
-                draw_string(x-196,y-6,TR("Check storage, audio and input","Проверьте карту, звук и ввод"),c_text,1);
+                uint32_t wake=(uint32_t)str_value("hw.str.wake");
+                if (wake==0x80000000U)
+                    snprintf(buf,sizeof(buf),"%s",TR("Wake: RTC alarm","Пробуждение по таймеру RTC"));
+                else if (wake==1)
+                    snprintf(buf,sizeof(buf),"%s",TR("Wake: Power button","Пробуждение кнопкой Power"));
+                else snprintf(buf,sizeof(buf),TR("Wake mask 0x%08x","Маска пробуждения 0x%08x"),(unsigned)wake);
+                draw_string(x-196,y-6,buf,c_text,1);
+                draw_string(x-196,y+19,TR("Check storage, audio and input","Проверьте карту, звук и ввод"),c_dim,1);
             }
         } else {
             snprintf(buf,sizeof(buf),TR("Wake alarm in %d s","Пробуждение по RTC через %d с"),sleep_seconds);
@@ -653,6 +744,8 @@ static void launch_app(int action) {
     if (open>=6 && action!=5) { page=RUNNING; selected=0; return; }
     if (action == 5 && !confirm_power) {
         sleep_seconds = str_value("hw.str.interval");
+        timed_wake = sleep_seconds>=10 && str_value("hw.str.verified")==1 &&
+            str_value("hw.str.cycles")>0;
         confirm_power = POWER_MENU;
         return;
     }
@@ -724,7 +817,7 @@ static int card_at(int x, int y) {
     return -1;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     FILE *prefs = fopen(TERM_SIZE_FILE, "r");
     if (prefs) {
         int size = fgetc(prefs);
@@ -789,6 +882,26 @@ int main(void) {
     }
 
     ui_preferences();
+    if (argc == 2 && !strcmp(argv[1], "--startup")) {
+        /* The hardware X server already runs with -nocursor. */
+        XColor blank = {0};
+        Pixmap mask = XCreateBitmapFromData(g_dpy,g_win,"",1,1);
+        Cursor hidden = XCreatePixmapCursor(g_dpy,mask,mask,&blank,&blank,0,0);
+        XFreePixmap(g_dpy,mask);
+        XDefineCursor(g_dpy,g_win,hidden);
+        XFreeCursor(g_dpy,hidden);
+        rettyx_startup();
+        XPutImage(g_dpy, g_win, g_gc, g_ximg, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+        XSync(g_dpy, False);
+        /* Keep startup short. Do not launch apps from taps on the splash. */
+        for (int i=0; i<15; i++) {
+            XEvent input;
+            if (XCheckWindowEvent(g_dpy,g_win,KeyPressMask|ButtonPressMask,&input))
+                break;
+            usleep(100000);
+        }
+        XUndefineCursor(g_dpy,g_win);
+    }
     ui_font(g_dpy);
     XSetErrorHandler(xerror);
     XGrabKey(g_dpy,XKeysymToKeycode(g_dpy,XK_Tab),ControlMask,root,False,
@@ -870,6 +983,9 @@ int main(void) {
                 KeySym k = XLookupKeysym(&ev.xkey, 0);
                 if (k == XK_y && confirm_power==POWER_MENU)
                     launch_app(5);
+                else if (k==XK_t && confirm_power==POWER_MENU) next_alarm();
+                else if (k==XK_c && confirm_power==POWER_MENU && timed_wake)
+                    confirm_power=SLEEP_CHECK;
                 else if ((k==XK_s && (confirm_power==POWER_MENU || confirm_power==SLEEP_READY)) ||
                          (k==XK_c && confirm_power==SLEEP_CHECK))
                     sleep_action();
@@ -880,8 +996,12 @@ int main(void) {
                 if (portrait) to_portrait(x, y, &x, &y);
                 x -= ui_w / 2;
                 y -= ui_h / 2;
-                if (confirm_power==POWER_MENU && y>=-48 && y<0 && x>=-196 && x<196)
-                    sleep_action();
+                if (confirm_power==POWER_MENU && timed_wake && y>=4 && y<48 && x>=-196 && x<196)
+                    confirm_power=SLEEP_CHECK;
+                else if (confirm_power==POWER_MENU && y>=-48 && y<0 && x>=-196 && x<196) {
+                    if (!timed_wake || x<40) sleep_action();
+                    else if (x>=52) next_alarm();
+                }
                 else if (confirm_power==SLEEP_READY && y>=6 && y<54 && x>=12 && x<196)
                     sleep_action();
                 else if (y>=54 && y<102) {

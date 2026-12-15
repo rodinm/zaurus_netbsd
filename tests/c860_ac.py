@@ -1,12 +1,17 @@
 """Host replay of SL-C860 power readings against the patched driver and STR."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
 driver = (root / "build/str/sys/arch/zaurus/dev/zapm.c")
 if not driver.exists():
     driver = root / "src/sys/arch/zaurus/dev/zapm.c"
+if __name__ == "__main__" and len(sys.argv) == 2:
+    driver = Path(sys.argv[1])
+elif (root / "build/str/sys/arch/zaurus/str_power.c").is_file():
+    driver = root / "build/str/sys/arch/zaurus/str_power.c"
 zapm = driver.read_text()
 probe = (root / "experimental/str/str_zapm.c").read_text()
 sleep = (root / "experimental/str/str.c").read_text()
@@ -65,6 +70,9 @@ int main(void) {
             assert(power_reason(&s,pin,adc,0)==2);
         }
     }
+    /* W2 regression: GPIO1 and JK_VAD both zero on battery. */
+    pin=0; adc=0;
+    assert(power_reason(&s,zapm_get_ac_state(&s),adc,1)==0);
     pin=1; adc=130; temp=225;
     assert(!zapm_c860_charge_ok(&s));
     temp=125; lock=0;

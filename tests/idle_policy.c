@@ -1,4 +1,5 @@
 #include <assert.h>
+#include "../apps/pda_idle/sleep_policy.h"
 #include "../apps/pda_idle/policy.h"
 
 static int count, ac, critical = 1;
@@ -22,6 +23,18 @@ main(void)
 	assert(!poll_battery(&poll, 120, read_power) && !poll.on_battery);
 	ac = critical = 0;
 	assert(!poll_battery(&poll, 181, read_power) && poll.on_battery);
+	watch_unplug(&poll, 181, 0, 2, 1);
+	watch_unplug(&poll, 181, 1, 2, 0);
+	watch_unplug(&poll, 181, 1, 0, 1);
+	assert(poll.next == 241);
+	ac = 1;
+	assert(!poll_battery(&poll, 241, read_power));
+	watch_unplug(&poll, 241, ac, 2, 1);
+	watch_unplug(&poll, 243, ac, 2, 1);
+	assert(poll.next == 246);
+	ac = 0;
+	assert(!poll_battery(&poll, 246, read_power) && poll.on_battery);
+	assert(poll.next == 306);
 	assert(eco_limit(0, 15, 1) == 0);
 	assert(eco_limit(30, 15, 0) == 30);
 	assert(eco_limit(30, 15, 1) == 15);
@@ -37,5 +50,22 @@ main(void)
 	assert(next_check(0, 300, 120, 270, 15) == 15);
 	assert(next_check(55, 300, 60, 270, 30) == 5);
 	assert(next_check(0, 0, 0, 10, 30) == 10);
+	struct sleep_policy sleep = {0};
+	assert(sleep_due(&sleep, 1, 0, 1, 2, 400, 3, 300) == NO_SLEEP);
+	assert(sleep_due(&sleep, 2, 0, 1, 3, 400, 3, 300) == LID);
+	sleep.lid_done = 1;
+	assert(sleep_due(&sleep, 4, 0, 1, 5, 400, 3, 300) == NO_SLEEP);
+	assert(sleep_due(&sleep, 5, 0, 0, 0, 299, 3, 300) == NO_SLEEP);
+	assert(sleep_due(&sleep, 6, 0, 0, 0, 300, 3, 300) == INACTIVE);
+	assert(sleep_due(&sleep, 7, 0, 1, 12, 400, 0, 300) == NO_SLEEP);
+	assert(sleep_due(&sleep, 8, 0, 0, 12, 400, 3, 0) == NO_SLEEP);
+	sleep.retry = 100;
+	assert(sleep_due(&sleep, 9, 0, 0, 0, 400, 3, 300) == NO_SLEEP);
+	assert(sleep_due(&sleep, 9, 1, 0, 0, 0, 0, 0) == POWER_KEY);
+	assert(maintenance_wake(0x80000000U, 900, 900, 1));
+	assert(!maintenance_wake(0x80000001U, 900, 900, 1));
+	assert(!maintenance_wake(0x80000000U, 9, 10, 1));
+	assert(!maintenance_wake(0x80000000U, 10, 10, 0));
+	assert(!maintenance_wake(1, 12, 60, 1));
 	return 0;
 }

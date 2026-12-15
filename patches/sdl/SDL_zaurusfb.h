@@ -15,7 +15,7 @@ typedef Bool (*SDL_ZaurusFB_Translate)(Display *, Window, Window, int, int,
 /* The window's image (pixels, pitch, w x h, bits per pixel) was created */
 SDL_ZAURUSFB_HIDDEN void SDL_ZaurusFB_Window(Display *dpy, Window win,
     SDL_ZaurusFB_Translate translate, const void *pixels, int pitch,
-    int w, int h, int bpp);
+    int w, int h, int bpp, int fullscreen);
 /* ... and is about to be destroyed */
 SDL_ZAURUSFB_HIDDEN void SDL_ZaurusFB_Forget(Window win);
 /* Every X event the driver reads */

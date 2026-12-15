@@ -15,6 +15,7 @@
  * written. NES_SCALE=2 (default), 2s (every other line, like a CRT: half
  * the data) or 1; NES_DIRECTFB=0 draws through X as on other screens.
  */
+#include "../../experimental/w100/game_video.h"
 #include "nes.h"
 
 #include <SDL.h>
@@ -242,6 +243,13 @@ nes_draw(int x1, int y1, int x2, int y2, nes_color_t *color_data)
 	if (fbmem != NULL) {
 		Uint32 t0 = SDL_GetTicks();
 
+		/* The core may submit several strips per frame. */
+		if (scale == 2 && gv_start()) {
+			for (y = y1; y <= y2; y++, src += w)
+				memcpy(prevframe + y * NES_WIDTH + x1, src, (size_t)w * 2);
+			update_ms += SDL_GetTicks() - t0;
+			return 0;
+		}
 		for (y = y1; y <= y2; y++, src += w) {
 			Uint16 *prev = prevframe + y * NES_WIDTH + x1;
 
@@ -314,7 +322,15 @@ nes_frame(nes_t *nes)
 
 	/* The core drew this frame only when the skip counter is 0. */
 	if (nes->nes_frame_skip_count == 0) {
-		if (fbmem == NULL) {
+		if (gv) {
+			Uint32 t0 = SDL_GetTicks();
+			if (!gv_present(prevframe, NES_WIDTH, NES_HEIGHT, NES_WIDTH, 0)) {
+				for (int y = 0; y < NES_HEIGHT; y++)
+					fb_line(y, prevframe + y * NES_WIDTH, NES_WIDTH);
+				prev_valid = 1;
+			}
+			update_ms += SDL_GetTicks() - t0;
+		} else if (fbmem == NULL) {
 			Uint32 t0 = SDL_GetTicks();
 			SDL_UpdateRect(screen, OFF_X, OFF_Y, NES_WIDTH * scale, NES_HEIGHT * scale);
 			update_ms += SDL_GetTicks() - t0;

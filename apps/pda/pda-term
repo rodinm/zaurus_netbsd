@@ -19,7 +19,7 @@ if [ "$#" -eq 0 ]; then
             [ -c /dev/ttyp$n ] || /sbin/mknod -m 600 /dev/ttyp$n c 7 "$n"
         done
     fi
-    set -- -title 'Zaurus Shell' -e /usr/bin/tmux -2 -u -L pda -f /etc/pda-tmux.conf new-session -A -s shell
+    set -- -title 'reTTYx Shell' -e /usr/bin/tmux -2 -u -L pda -f /etc/pda-tmux.conf new-session -A -s shell
     if [ -n "${PDA_RESTORE:-}" ] && [ -r /var/db/pda-session ] &&
         ! tmux -L pda has-session -t shell 2>/dev/null; then
         read -r app tabs < /var/db/pda-session

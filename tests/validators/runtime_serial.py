@@ -1,5 +1,5 @@
 """
-Runtime Serial & Kernel Execution Validator for NetBSD Zaurus OS Builds.
+Runtime Serial & Kernel Execution Validator for reTTYx Builds.
 Boots the NetBSD headless serial VM and performs deep in-guest verification
 of actual ELF binary executability, dynamic linker resolution (ldd),
 and filesystem write integrity.

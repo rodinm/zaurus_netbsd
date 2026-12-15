@@ -49,6 +49,8 @@
 #include <X11/keysym.h>
 
 #include "ui.h"
+#include "../../experimental/w100/game_video.h"
+static int video_mode;
 
 #define GAME_DIR  "/usr/share/pda/games"      /* *.game descriptions */
 #define ROM_DIR   "/games/roms"
@@ -104,7 +106,7 @@ static int rows, bar_y, btn_w;
 static void layout(void) {
     bar_y = ui_h - BAR_H;
     rows = (bar_y - 42 - LIST_Y) / ROW_H;     /* a status line above the bar */
-    btn_w = ui_w / 4;
+    btn_w = ui_w / 5;
 }
 
 static const char *game_key(const Game *g) {
@@ -120,7 +122,9 @@ static void load_state(void) {
         return;
     while (fgets(line, sizeof(line), f) != NULL) {
         line[strcspn(line, "\n")] = '\0';
-        if (strncmp(line, "fav ", 4) == 0 && n_favs < MAX_GAMES)
+        if (!strncmp(line, "video ", 6))
+            video_mode = gv_parse(line + 6);
+        else if (strncmp(line, "fav ", 4) == 0 && n_favs < MAX_GAMES)
             strlcpy(favs[n_favs++], line + 4, sizeof(favs[0]));
         else if (strncmp(line, "recent ", 7) == 0 && n_recents < MAX_RECENT)
             strlcpy(recents[n_recents++], line + 7, sizeof(recents[0]));
@@ -133,6 +137,7 @@ static void save_state(void) {
 
     if ((f = fopen(STATE_FILE ".new", "w")) == NULL)
         return;
+    fprintf(f, "video %s\n", gv_names[video_mode]);
     for (int i = 0; i < n_favs; i++)
         fprintf(f, "fav %s\n", favs[i]);
     for (int i = 0; i < n_recents; i++)
@@ -368,7 +373,7 @@ static void render(void) {
     fill_rect(0, 0, ui_w, ui_h, c_bg);
 
     /* header */
-    snprintf(buf, sizeof(buf), "Games  /  %d title%s", n_games, n_games == 1 ? "" : "s");
+    snprintf(buf, sizeof(buf), "Games  /  %d  /  %s", n_games, gv_names[video_mode]);
     ui_header(buf);
     if (n_games > rows) {
         snprintf(buf, sizeof(buf), "%d-%d of %d", top + 1,
@@ -433,15 +438,20 @@ static void render(void) {
                     "F: favourite on/off (or tap the right end of the row)", c_dim);
 
     /* touch buttons */
-    static const char *labels[2][4] = {
-        { "Back [Q]", "Page up", "Page down", "Play [Enter]" },
-        { "Back", "Page up", "Page down", "Play" },
+    static const char *labels[2][5] = {
+        { "Back [Q]", "Page up", "Page down", "Video [V]", "Play [Enter]" },
+        { "Back", "Up", "Down", "Video", "Play" },
     };
     fill_rect(0, bar_y - 1, ui_w, 1, c_border);
     ui_footer(bar_y);
-    for (int i = 0; i < 4; i++) {
-        ui_button(i * btn_w, bar_y, btn_w, ui_h - bar_y, labels[portrait][i], i == 3);
+    for (int i = 0; i < 5; i++) {
+        ui_button(i * btn_w, bar_y, btn_w, ui_h - bar_y, labels[portrait][i], i == 4);
     }
+}
+
+static void cycle_video(void) {
+    video_mode = (video_mode + 1) % GV_COUNT;
+    save_state();
 }
 
 static void show(void) {
@@ -481,6 +491,8 @@ static int run(const Game *g, const char *nes_bin) {
             close(fd);
         }
         close(ConnectionNumber(g_dpy));
+        setenv("ZAURUS_VIDEO", gv_names[video_mode], 1);
+        setenv("SDL_ZAURUS_W100", video_mode ? "1" : "0", 1);
         setenv("SDL_VIDEODRIVER", "x11", 0);
         if (g->kind == KIND_PC) {
             char cmd[256], *argv[16];
@@ -537,6 +549,7 @@ static int run(const Game *g, const char *nes_bin) {
             usleep(250000);
     }
     if (queue >= 0) close(queue);
+    if (video_mode) gv_restore();
     return status;
 }
 
@@ -654,6 +667,7 @@ int main(void) {
                 case 0: running = 0; break;
                 case 1: move(-rows); break;
                 case 2: move(rows); break;
+                case 3: cycle_video(); break;
                 default: if (n_games) { show(); play(&games[selected]); continue; } break;
                 }
             } else if (y >= LIST_Y && y < LIST_Y + rows * ROW_H && x < ui_w - 28) {
@@ -679,6 +693,7 @@ int main(void) {
             if (portrait && (k == XK_Right || k == XK_Left))
                 k = k == XK_Right ? XK_Return : XK_Escape;
             switch (k) {
+            case XK_v: cycle_video(); break;
             case XK_Up:    move(-1); break;
             case XK_Down:  move(1); break;
             case XK_Left: case XK_Prior: move(-rows); break;

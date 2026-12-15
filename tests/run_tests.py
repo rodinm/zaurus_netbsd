@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Interactive Test Runner for NetBSD Zaurus OS QEMU Boot Verification.
+Interactive Test Runner for reTTYx QEMU Boot Verification.
 Runs test cases with real-time feedback, execution time profiling, and clean summary tables.
 """
 

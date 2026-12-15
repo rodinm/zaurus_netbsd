@@ -42,6 +42,7 @@
  *       pad), Enter = Start, Space = Select, F5/5 save state, F8/8 load state,
  *       Esc (Cancel) or Q = quit.
  */
+#include "../../experimental/w100/game_video.h"
 #include "InfoNES.h"
 #include "InfoNES_System.h"
 #include "InfoNES_pAPU.h"
@@ -351,6 +352,16 @@ InfoNES_LoadFrame()
 
 	drawn++;
 	if (fbmem != NULL) {
+		if (scale == 2 && gv_start()) {
+			for (int i = 0; i < NES_DISP_WIDTH * NES_DISP_HEIGHT; i++)
+				prevframe[0][i] = TO565(src[i]);
+			prev_valid = 0;
+			if (gv_present(prevframe[0], NES_DISP_WIDTH, NES_DISP_HEIGHT,
+			    NES_DISP_WIDTH, widescreen)) {
+				update_ms += SDL_GetTicks() - t0;
+				return;
+			}
+		}
 		int full = !prev_valid;
 
 		if (interlace)

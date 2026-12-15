@@ -355,7 +355,7 @@ for hook in 01-makedev 02-wedgenames; do
 done
 cat << 'EOF' > "${ROOTFS_DIR}/libexec/devpubd-hooks/50-sdcard"
 #!/bin/sh
-# zaurus_os: an SD card on /sd while it is in (scripts/02_create_image.sh)
+# reTTYx: an SD card on /sd while it is in (scripts/02_create_image.sh)
 event="$1"
 shift
 for dev in "$@"; do
@@ -397,8 +397,9 @@ grep -q '^kern.hostname=' "${ROOTFS_DIR}/etc/sysctl.conf" ||
 # Power saving settings for /usr/bin/pda_idle (seconds; 0 disables a stage)
 cat << 'EOF' > "${ROOTFS_DIR}/etc/pda_idle.conf"
 # /etc/pda_idle.conf — power saving on the Zaurus desktop (see docs/POWER.md).
-# NetBSD has no suspend on the SL-C860: the backlight is switched off when idle,
-# and the device powers off after a long idle time. Times in seconds, 0 = never.
+# In seconds, 0 disables a timer. Only C860 STR with hw.str.button supports sleep.
+sleep_after         = 300
+lid_sleep           = 3
 # Battery caps for enabled dim/off timers: 0 normal, 1 Eco 15/60 s, 2 Max 10/30 s.
 battery_eco         = 1
 dim_after           = 30
@@ -941,7 +942,7 @@ NoTitle
   "NES"
   "nes"
   "FALLOUT"
-  "Zaurus Shell"
+  "reTTYx Shell"
   "System Info"
 }
 
@@ -954,7 +955,7 @@ NoBorder
   "NES"
   "nes"
   "FALLOUT"
-  "Zaurus Shell"
+  "reTTYx Shell"
   "System Info"
 }
 
@@ -1058,9 +1059,9 @@ export LD_LIBRARY_PATH="/usr/X11R7/lib:/usr/lib:/lib"
 # tries wscons first, SDL2 does not pick x11 by itself).
 export SDL_VIDEODRIVER=x11
 
-# Set dark slate desktop background color
+# Match the reTTYx night palette
 if command -v xsetroot >/dev/null 2>&1; then
-    xsetroot -solid "#0f172a" &
+    xsetroot -solid "#091428" &
 fi
 
 # SL-C860 keyboard: Fn layer and Zaurus shift symbols (see /etc/X11/xmodmap.c860)
@@ -1077,8 +1078,11 @@ command -v xset >/dev/null 2>&1 && xset s off
 ctwm -W &
 
 # Launch Sharp Zaurus PDA Home Dashboard as primary UI with watchdog fallback
+startup=--startup
+[ -e /etc/rettyx-nosplash ] && startup=
 while true; do
-    /usr/bin/pda_home
+    /usr/bin/pda_home $startup
+    startup=
     xterm -fn 8x16 -geometry 80x28+0+0 -title "Fallback Shell"
 done
 EOF
@@ -1113,7 +1117,7 @@ XLIB="${ROOTFS_DIR}/usr/X11R7/lib"
 XKBRULES="${XLIB}/X11/xkb/rules"
 [ -f "${XKBRULES}/base.full" ] || mv "${XKBRULES}/base" "${XKBRULES}/base.full"
 cat << 'EOF' > "${XKBRULES}/base"
-// zaurus_os (scripts/02_create_image.sh): rules for one layout and no options,
+// reTTYx (scripts/02_create_image.sh): rules for one layout and no options,
 // the same keymap as the full rules (base.full) for these: the X server reads
 // the rules at every start, twice
 ! model		=	keycodes
@@ -1637,7 +1641,15 @@ open(spec, "w").writelines(out)' "${ROOTFS_DIR}" "${FULL_SPEC}"
     cp "${ROOT_DIR}/LICENSE" "${FAT_DIR}/LICENSE.txt"
     cp "${ROOT_DIR}/THIRD_PARTY.md" "${FAT_DIR}/THIRD_PARTY.md"
 
-    rm -f "${IMG_PATH}"
+    # Keep unfinished images out of the release path. Same filesystem for
+    # atomic publication, including when images/ points to external storage.
+    FINAL_IMG=$IMG_PATH
+    STAGE=$(mktemp -d "$IMG_DIR/.cf-build.XXXXXXXX")
+    trap 'rm -rf "$STAGE"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    IMG_PATH="$STAGE/${FINAL_IMG##*/}"
     dd if=/dev/zero of="${IMG_PATH}" bs=1m count=0 seek="${IMG_SIZE_MB}" 2>/dev/null
 
     echo "Building FAT16 partition (${FAT_SIZE} sectors at ${FAT_START})..."
@@ -1655,7 +1667,7 @@ open(spec, "w").writelines(out)' "${ROOTFS_DIR}" "${FULL_SPEC}"
     "${FDISK_BIN}" -f -u -1 -s 169/${NBSD_START}/${NBSD_SIZE} -F "${IMG_PATH}"
 
     echo "Writing NetBSD disklabel..."
-    PROTO_TMP="$(mktemp -t proto_cf.XXXXXX)"
+    PROTO_TMP="$STAGE/disklabel"
     cat << EOF > "${PROTO_TMP}"
 type: ESDI
 disk: zaurus_cf
@@ -1686,9 +1698,15 @@ EOF
     rm -f "${PROTO_TMP}"
     "${FDISK_BIN}" -F "${IMG_PATH}"
     "${DISKLABEL_BIN}" -M zaurus -m -F "${IMG_PATH}" | sed -n '/partitions:/,$p'
-    echo "=== Bootable CF image successfully built at: ${IMG_PATH} ==="
     echo "Running deep preflight validation on generated build..."
-    ZAURUS_PROFILE="${PROFILE}" python3 "${ROOT_DIR}/tests/deep_test_runner.py" --preflight
+    ZAURUS_PROFILE="${PROFILE}" ZAURUS_PREFLIGHT_IMAGE="$IMG_PATH" \
+        python3 "${ROOT_DIR}/tests/deep_test_runner.py" --preflight
+    if [[ ${TRIAL_BUILD:-0} == 1 ]]; then
+        echo "Trial passed. Removing temporary image."
+    else
+        mv -f "$IMG_PATH" "$FINAL_IMG"
+        echo "=== Bootable CF image successfully built at: $FINAL_IMG ==="
+    fi
 else
     echo "Notice: nbmakefs not found. Run ./scripts/04_build_tools.sh first."
     exit 1

@@ -56,7 +56,9 @@ for src in "${SRC_DIR}"/src/InfoNES.cpp "${SRC_DIR}"/src/InfoNES_Mapper.cpp \
     if [ "${src}" = mark_END ]; then OBJS+=("${OBJ_DIR}/mark_END.o"); continue; fi
     obj="${OBJ_DIR}/$(basename "${src%.cpp}").o"
     OBJS+=("${obj}")
-    if [ ! -f "${obj}" ] || [ "${src}" -nt "${obj}" ]; then
+    if [ ! -f "${obj}" ] || [ "${src}" -nt "${obj}" ] ||
+        [[ "$src" == */infones_zaurus.cpp && ( "$ROOT_DIR/experimental/w100/game_video.h" -nt "$obj" ||
+        "$ROOT_DIR/experimental/w100/pages.h" -nt "$obj" || "$ROOT_DIR/experimental/w100/bench.h" -nt "$obj" ) ]]; then
         CROSS_CXX=1 "${CXX}" "${CXXFLAGS[@]}" -c "${src}" -o "${obj}"
     fi
 done

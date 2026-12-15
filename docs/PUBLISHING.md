@@ -20,9 +20,9 @@ make release VERSION=0.1
 `scripts/07_release.sh` first scans the public build for any game data (matching files
 from `gamedata/`, any `.wad` other than Freedoom, any `.nes` other than the test ROM,
 or Fallout data) and aborts if anything is found. It then writes to `build/release/0.1/`:
-- `zaurus_cf_public-0.1.img.xz`
+- `reTTYx-c860-0.1.img.xz`
 - `netbsd-ZAURUS_C860-0.1.gz` (C860 kernel)
-- `zaurus_os-0.1-sources.tar.gz` (this repository + upstream tarballs: doomgeneric, SDL,
+- `reTTYx-0.1-sources.tar.gz` (this repository + upstream tarballs: doomgeneric, SDL,
   InfoNES, nes, Fallout CE, nnn)
 - `RELEASE_NOTES.md`, `SHA256SUMS`
 

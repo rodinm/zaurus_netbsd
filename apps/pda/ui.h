@@ -73,20 +73,22 @@ static void draw_string(int x, int y, const char *s, uint16_t fg, int scale) {
 }
 
 /* Common chrome for the launcher and the full-screen applications. */
-#define UI_BG      (paper ? rgb(235,240,245) : rgb(15, 23, 42))
-#define UI_PANEL   (paper ? rgb(255,255,255) : rgb(30, 41, 59))
-#define UI_FOCUS   (paper ? rgb(214,234,244) : rgb(45, 60, 85))
+#define UI_BG      (paper ? rgb(235,240,245) : rgb(9, 20, 40))
+#define UI_PANEL   (paper ? rgb(255,255,255) : rgb(24, 40, 57))
+#define UI_FOCUS   (paper ? rgb(214,234,244) : rgb(30, 57, 73))
 #define UI_BORDER  (paper ? rgb(164,183,205) : rgb(51, 65, 85))
 #define UI_TEXT    (paper ? rgb(18,39,62) : rgb(248, 250, 252))
 #define UI_MUTED   (paper ? rgb(59,83,104) : rgb(164, 183, 205))
-#define UI_MINT    (paper ? rgb(0,110,100) : rgb(110, 231, 202))
-#define UI_ACCENT  (paper ? rgb(183,65,10) : rgb(249, 115, 22))
-#define UI_BAR     (paper ? rgb(219,230,241) : rgb(20, 28, 48))
+#define UI_MINT    (paper ? rgb(0,110,100) : rgb(80, 228, 205))
+#define UI_ACCENT  (paper ? rgb(183,65,10) : rgb(255, 128, 24))
+#define UI_BAR     (paper ? rgb(219,230,241) : rgb(12, 31, 47))
+
+#include "rettyx.h"
 
 static inline void ui_header(const char *title) {
     fill_rect(0, 0, ui_w, 46, UI_BAR);
-    fill_rect(20, 8, 112, 32, UI_ACCENT);
-    draw_string(28, 8, "ZAURUS", UI_BG, 2);
+    rettyx_logo(20, 12, 3);
+    fill_rect(137, 12, 1, 22, UI_BORDER);
     draw_string(150, 16, title, UI_TEXT, 1);
     fill_rect(0, 46, ui_w, 2, UI_PANEL);
 }

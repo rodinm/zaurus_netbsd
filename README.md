@@ -1,6 +1,10 @@
-# zaurus_os — NetBSD 10.2 for the Sharp Zaurus SL-C860
+# reTTYx · Pocket UNIX — NetBSD 10.2 for the Sharp Zaurus SL-C860
 
 [Русская версия](README.ru.md) · [Download the image](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Boot guide](docs/HARDWARE_BOOT.md) · [User guide](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md)
+
+![reTTYx · Pocket UNIX](docs/screenshots/rettyx.png)
+
+**reTTYx** is the new name of `zaurus_os`. [Read the guide for the development branch](docs/GUIDE.en.md).
 
 Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger CompactFlash card. The original Sharp firmware stays in NAND. Use the keyboard for a tabbed terminal, or fold the screen into tablet mode to browse files and draw with the stylus.
 
@@ -18,7 +22,7 @@ Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger Compact
 | **Games** | **Settings** |
 | ![Freedoom, the NES test ROM and entries that need game data](docs/screenshots/games.png) | ![Clock, brightness, volume and battery settings](docs/screenshots/settings.png) |
 
-Captured at 640×480 in QEMU with the public **v20261214** build. Click any screenshot for the full-size view.
+The splash, desktop and game catalog show the new reTTYx interface in QEMU. The other screenshots show v20261214. The downloadable v20261215 image still has the previous theme.
 
 - **Sketch** — press **D** or tap Sketch. Choose a pen colour and width, undo a stroke, or save a BMP in `Sketches/` on the FAT partition.
 - **Terminal** — **Tab** completes commands and paths. **Ctrl+T** opens a tab. **Ctrl+N** and **Ctrl+P** switch tabs.
@@ -87,7 +91,7 @@ Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Getting the image
 
-Releases carry `zaurus_cf_public-<version>.img.xz`, the C860 kernel and the
+Release v20261215 includes `zaurus_cf_public-20261215.img.xz`, the C860 kernel and the
 sources. Write the image to a CF card of 2 GB or more (it grows to
 the whole card on first boot):
 
@@ -144,7 +148,7 @@ The public image uses UTC and includes no commercial game data. You can add your
 
 ## Building
 
-For the build shown above, start from the [v20261214 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v20261214).
+For the published image, start from the [v20261215 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v20261215).
 
 Needs macOS with the Xcode Command Line Tools, a few Homebrew packages for QEMU, and
 a **case-sensitive volume** outside iCloud (NetBSD's sources do not build on a

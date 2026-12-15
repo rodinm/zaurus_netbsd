@@ -41,24 +41,27 @@
 #define BAR_H      48
 
 enum { IT_YEAR, IT_MON, IT_DAY, IT_HOUR, IT_MIN,      /* the date and time spinners */
-       IT_ZONE, IT_LIGHT, IT_VOL, IT_DIM, IT_OFF, IT_POWER, IT_ECO, N_ITEMS };
+       IT_ZONE, IT_LIGHT, IT_VOL, IT_DIM, IT_OFF, IT_POWER, IT_ECO, IT_SLEEP, IT_LID, N_ITEMS };
+static int items = IT_SLEEP; /* ordinary kernels have display timers only */
 #define N_SPIN 5
 #define N_IDLE (N_ITEMS - IT_DIM)
 #define N_ROWS (N_ITEMS - N_SPIN)
 
 static const char *row_label[N_ROWS] = {
-    "Time zone", "Brightness", "Volume", "Dim screen after", "Screen off after", "Power off after", "Battery Eco",
+    "Time zone", "Brightness", "Volume", "Dim screen after", "Screen off after", "Power off after", "Battery Eco", "Sleep after", "Lid sleep after",
 };
 
 /* pda_idle.conf: the choices of each timeout, seconds (0 never) */
-static const char *idle_key[N_IDLE] = { "dim_after", "backlight_off_after", "poweroff_after", "battery_eco" };
+static const char *idle_key[N_IDLE] = { "dim_after", "backlight_off_after", "poweroff_after", "battery_eco", "sleep_after", "lid_sleep" };
 static const long idle_choice[N_IDLE][7] = {
     { 0, 15, 30, 60, 120, 300, -1 },
     { 0, 60, 120, 300, 600, 1800, -1 },
     { 0, 300, 600, 900, 1800, 3600, -1 },
     { 0, 1, 2, -1 },
+    { 0, 60, 120, 300, 600, 1800, -1 },
+    { 0, 3, 10, 30, 60, -1 },
 };
-static long idle_val[N_IDLE] = { 30, 120, 900, 0 };             /* pda_idle's defaults */
+static long idle_val[N_IDLE] = { 30, 120, 900, 0, 300, 3 };             /* pda_idle's defaults */
 
 /* time zones offered (those not in zoneinfo are left out) */
 static const char *zone_list[] = {
@@ -101,7 +104,7 @@ static void layout(void) {
     spin_x0 = (ui_w - (N_SPIN * SPIN_W + (N_SPIN - 1) * SPIN_GAP)) / 2;
     spin_y = 78;
     rows_y = portrait ? 214 : 196;
-    row_h = (ui_h - BAR_H - rows_y) / N_ROWS;
+    row_h = (ui_h - BAR_H - rows_y) / (items - N_SPIN);
     ctrl_x = ui_w - 16 - CTRL_W;
     bar_y = ui_h - BAR_H;
 }
@@ -231,7 +234,7 @@ static void read_idle(void) {
         return;
     while (fgets(line, sizeof(line), f) != NULL)
         if (sscanf(line, " %63[a-z_] = %ld", key, &v) == 2)
-            for (int i = 0; i < N_IDLE; i++)
+            for (int i = 0; i < items - IT_DIM; i++)
                 if (strcmp(key, idle_key[i]) == 0)
                     idle_val[i] = v;
     fclose(f);
@@ -253,16 +256,16 @@ static void write_idle(void) {
     while (in != NULL && fgets(line, sizeof(line), in) != NULL) {
         int i = N_IDLE;
         if (sscanf(line, " %63[a-z_] =", key) == 1)
-            for (i = 0; i < N_IDLE && strcmp(key, idle_key[i]) != 0; i++)
+            for (i = 0; i < items - IT_DIM && strcmp(key, idle_key[i]) != 0; i++)
                 ;
-        if (i < N_IDLE) {
+        if (i < items - IT_DIM) {
             fprintf(out, "%-19s = %ld\n", idle_key[i], idle_val[i]);
             done[i] = 1;
         } else {
             fputs(line, out);
         }
     }
-    for (int i = 0; i < N_IDLE; i++)
+    for (int i = 0; i < items - IT_DIM; i++)
         if (!done[i])
             fprintf(out, "%-19s = %ld\n", idle_key[i], idle_val[i]);
     if (in)
@@ -376,18 +379,19 @@ static void render(void) {
     }
 
     /* the rows: label at the left, - value + at the right */
-    for (int r = 0; r < N_ROWS; r++) {
+    for (int r = 0; r < items - N_SPIN; r++) {
         int item = N_SPIN + r, y = row_y(r), sel = selected == item, h = row_h - 4;
         uint16_t acc = sel ? c_accent : c_border;
+        int bh = h < 28 ? h : 28;
         int bw = CTRL_W - 2 * (BTN + 6), bx = ctrl_x + BTN + 6;
 
         fill_rect(8, y, ui_w - 16, h, sel ? c_sel : c_bg);
         if (sel)
             draw_rect(8, y, ui_w - 16, h, 1, c_accent);
         draw_string(16, y + (h - 16) / 2, row_label[r], sel ? c_text : c_dim, 1);
-        draw_rect(ctrl_x, y + (h - 28) / 2, BTN, 28, 1, acc);
+        draw_rect(ctrl_x, y + (h - bh) / 2, BTN, bh, 1, acc);
         center(ctrl_x, BTN, y + (h - 16) / 2, "-", c_text, 1);
-        draw_rect(ctrl_x + CTRL_W - BTN, y + (h - 28) / 2, BTN, 28, 1, acc);
+        draw_rect(ctrl_x + CTRL_W - BTN, y + (h - bh) / 2, BTN, bh, 1, acc);
         center(ctrl_x + CTRL_W - BTN, BTN, y + (h - 16) / 2, "+", c_text, 1);
         if (item == IT_LIGHT || item == IT_VOL) {
             int v = item == IT_VOL ? vol : light, lo = item == IT_VOL ? 0 : light_min,
@@ -468,7 +472,7 @@ static int tap(int x, int y) {
             change(i, -1);
         return 0;
     }
-    for (int r = 0; r < N_ROWS; r++) {
+    for (int r = 0; r < items - N_SPIN; r++) {
         if (y < row_y(r) || y >= row_y(r) + row_h)
             continue;
         selected = N_SPIN + r;
@@ -493,6 +497,9 @@ int main(void) {
         return 1;
     }
     ui_font(g_dpy);
+    int count;
+    size_t size=sizeof(count);
+    if (!sysctlbyname("hw.str.button",&count,&size,NULL,0)) items=N_ITEMS;
     read_zone();
     read_idle();
     vol = pda_volume(0);
@@ -577,8 +584,8 @@ int main(void) {
             if (portrait && k == XK_Left)
                 k = XK_Escape;
             switch (k) {
-            case XK_Up:    selected = (selected + N_ITEMS - 1) % N_ITEMS; break;
-            case XK_Down:  selected = (selected + 1) % N_ITEMS; break;
+            case XK_Up:    selected = (selected + items - 1) % items; break;
+            case XK_Down:  selected = (selected + 1) % items; break;
             case XK_Left:  change(selected, -1); break;
             case XK_Right: change(selected, 1); break;
             case XK_Escape: case XK_q: case XK_BackSpace:

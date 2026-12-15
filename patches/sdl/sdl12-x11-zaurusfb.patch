@@ -41,7 +41,7 @@
  	screen->pitch = SDL_Ximage->bytes_per_line;
 +	SDL_ZaurusFB_Window(SDL_Display, SDL_Window, XTranslateCoordinates,
 +			    SDL_Ximage->data, SDL_Ximage->bytes_per_line,
-+			    screen->w, screen->h, SDL_Ximage->bits_per_pixel);
++			    screen->w, screen->h, SDL_Ximage->bits_per_pixel, !!(screen->flags & SDL_FULLSCREEN));
  	return(0);
  
  error:

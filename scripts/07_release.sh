@@ -3,9 +3,9 @@
 # public build (make public: images/zaurus_cf_public.img, build/public/rootfs):
 #
 #   build/release/<version>/
-#     zaurus_cf_public-<version>.img.xz    the card image (xz -dc ... | dd of=...)
+#     reTTYx-c860-<version>.img.xz    the card image (xz -dc ... | dd of=...)
 #     netbsd-ZAURUS_C860-<version>.gz      the C860 kernel alone
-#     zaurus_os-<version>-sources.tar.gz   this repository at HEAD (git archive) and
+#     reTTYx-<version>-sources.tar.gz   this repository at HEAD (git archive) and
 #                                          the upstream sources the image is built
 #                                          from (doomgeneric, SDL, InfoNES, nes,
 #                                          Fallout CE, adecode, fpattern, nnn)
@@ -106,13 +106,13 @@ make -C "$ROOT_DIR" test-policy test-transfers test-power test PROFILE=public
 
 # --- 2. image and kernel ---------------------------------------------------------
 echo "=== Compressing the image (xz) ==="
-xz -T0 -9 -c "${IMG}" > "${OUT}/zaurus_cf_public-${VERSION}.img.xz"
+xz -T0 -9 -c "${IMG}" > "${OUT}/reTTYx-c860-${VERSION}.img.xz"
 gzip -9 -c "${KERNEL}" > "${OUT}/netbsd-ZAURUS_C860-${VERSION}.gz"
 
 # --- 3. sources --------------------------------------------------------------------
 echo "=== Sources ==="
 SRC_WORK="$WORK/sources"
-NAME="zaurus_os-${VERSION}"
+NAME="reTTYx-${VERSION}"
 mkdir -p "${SRC_WORK}/${NAME}/upstream"
 git -C "${ROOT_DIR}" archive --format=tar --prefix="${NAME}/" "$REV" | tar -x -C "${SRC_WORK}"
 cp "${ROOT_DIR}/build/mc/lite.tar.gz" "${SRC_WORK}/${NAME}/upstream/libxmp-lite-4.6.2.tar.gz"
@@ -121,7 +121,7 @@ DOOMGENERIC_COMMIT=$(git -C "${ROOT_DIR}/third_party/doomgeneric" rev-parse --sh
 git -C "${ROOT_DIR}/third_party/doomgeneric" archive --format=tar.gz \
     --prefix="doomgeneric-${DOOMGENERIC_COMMIT}/" HEAD > "${SRC_WORK}/${NAME}/upstream/doomgeneric-${DOOMGENERIC_COMMIT}.tar.gz"
 cat > "${SRC_WORK}/${NAME}/upstream/README.txt" << EOF
-The upstream sources the zaurus_os ${VERSION} image is built from, as the build
+The upstream sources the reTTYx ${VERSION} image is built from, as the build
 downloads them (scripts/04_build_libs.sh, scripts/build_*.sh check their sha256).
 Our changes to them are in ../patches and ../apps. See ../THIRD_PARTY.md.
 NetBSD 10.2's own sources: https://cdn.netbsd.org/pub/NetBSD/NetBSD-10.2/source/sets/
@@ -139,7 +139,7 @@ fi
 # --- 4. notes and checksums ------------------------------------------------------
 IMG_MB=$(( $(stat -f%z "${IMG}") / 1048576 ))
 cat > "${OUT}/RELEASE_NOTES.md" << EOF
-# zaurus_os ${VERSION}
+# reTTYx ${VERSION}
 
 NetBSD 10.2 for the Sharp Zaurus SL-C860, the public image: no commercial game
 data; Doom comes with Freedoom: Phase 1. Time zone UTC (change it in Settings).
@@ -147,7 +147,7 @@ Built from ${REV} of the repository.
 
 | File | What it is |
 |---|---|
-| \`zaurus_cf_public-${VERSION}.img.xz\` | the CF card image, ${IMG_MB} MiB unpacked: for a card of 2 GB or more, grows to the whole card at first boot |
+| \`reTTYx-c860-${VERSION}.img.xz\` | the CF card image, ${IMG_MB} MiB unpacked: for a card of 2 GB or more, grows to the whole card at first boot |
 | \`netbsd-ZAURUS_C860-${VERSION}.gz\` | the C860 kernel alone (the image has it as \`/netbsd\` and on the FAT) |
 | \`${NAME}-sources.tar.gz\` | the sources: this repository and the upstream code the image is built from |
 | \`SHA256SUMS\` | checksums: \`shasum -a 256 -c SHA256SUMS\` |
@@ -155,7 +155,7 @@ Built from ${REV} of the repository.
 Write the card (check the disk number with \`diskutil list\` first, \`dd\` overwrites
 the whole disk):
 
-    xz -dc zaurus_cf_public-${VERSION}.img.xz | sudo dd of=/dev/rdiskN bs=1m
+    xz -dc reTTYx-c860-${VERSION}.img.xz | sudo dd of=/dev/rdiskN bs=1m
 
 Booting from the Sharp firmware, what works on the real device and what only in
 QEMU: README.md of the repository. The user guide is GUIDE_EN.md on the card's FAT
@@ -164,7 +164,7 @@ EOF
 (cd "${OUT}" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
 
 (cd "$OUT" && shasum -a 256 -c SHA256SUMS)
-xz -dc "$OUT/zaurus_cf_public-$VERSION.img.xz" | cmp - "$IMG"
+xz -dc "$OUT/reTTYx-c860-$VERSION.img.xz" | cmp - "$IMG"
 gzip -dc "$OUT/netbsd-ZAURUS_C860-$VERSION.gz" | cmp - "$KERNEL"
 tar -tzf "$OUT/$NAME-sources.tar.gz" >/dev/null
 [ "$HASH" = "$(shasum -a 256 "$IMG")" ] || { echo "Image changed during tests"; exit 1; }

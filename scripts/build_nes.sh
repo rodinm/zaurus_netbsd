@@ -43,7 +43,9 @@ OBJS=()
 for src in "${NES_DIR}"/src/*.c "${NES_DIR}"/src/nes_mapper/*.c "${APP_DIR}/zaurus_port.c"; do
     obj="${OBJ_DIR}/$(basename "${src%.c}").o"
     OBJS+=("${obj}")
-    if [ ! -f "${obj}" ] || [ "${src}" -nt "${obj}" ] || [ "${APP_DIR}/nes_conf.h" -nt "${obj}" ]; then
+    if [ ! -f "${obj}" ] || [ "${src}" -nt "${obj}" ] || [ "${APP_DIR}/nes_conf.h" -nt "${obj}" ] ||
+        [[ "$src" == */zaurus_port.c && ( "$ROOT_DIR/experimental/w100/game_video.h" -nt "$obj" ||
+        "$ROOT_DIR/experimental/w100/pages.h" -nt "$obj" || "$ROOT_DIR/experimental/w100/bench.h" -nt "$obj" ) ]]; then
         "${CC}" "${CFLAGS[@]}" -c "${src}" -o "${obj}"
     fi
 done

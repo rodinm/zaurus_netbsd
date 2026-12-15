@@ -37,7 +37,9 @@ OBJS=()
 compile() {
     local src="$1" obj="${OBJ_DIR}/$(basename "${1%.c}").o"
     OBJS+=("${obj}")
-    if [ ! -f "${obj}" ] || [ "${src}" -nt "${obj}" ]; then
+    if [ ! -f "${obj}" ] || [ "${src}" -nt "${obj}" ] ||
+        [[ "$src" == */doomgeneric_zaurus.c && ( "$ROOT_DIR/experimental/w100/game_video.h" -nt "$obj" ||
+        "$ROOT_DIR/experimental/w100/pages.h" -nt "$obj" || "$ROOT_DIR/experimental/w100/bench.h" -nt "$obj" ) ]]; then
         "${CC}" -O2 -w "${DEFS[@]}" -I"${DOOM_DIR}" -c "${src}" -o "${obj}"
     fi
 }

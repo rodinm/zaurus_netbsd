@@ -1,3 +1,6 @@
+# ENV is inherited by /bin/sh scripts launched from the terminal.
+case $- in *i*) ;; *) return 0 ;; esac
+[ -n "${KSH_VERSION-}" ] || return 0
 set -o emacs
 bind '^I'=complete-list
 alias files='/usr/pkg/bin/nnn'

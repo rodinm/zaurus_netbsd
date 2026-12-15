@@ -1,4 +1,4 @@
-/* Experimental, manual, single-CPU STR. Never part of a production kernel. */
+/* Experimental, single-CPU STR. Never part of a production kernel. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
@@ -42,6 +42,42 @@ static volatile unsigned busy;
 static int blocked, failed_phase, step, frozen, resumed, verified;
 #ifdef STR_BOXER
 static int interval = 10;
+static volatile unsigned presses, listener_until, ignore_until;
+static bool swallow_release;
+
+/* Process context (pda_idle) owns the policy. Without a live listener
+ * short Power retains the original backlight action. */
+bool str_power_button(bool, bool);
+bool
+str_power_button(bool down, bool held)
+{
+    unsigned now = getticks();
+    if (down) {
+        swallow_release = ignore_until && (int)(ignore_until - now) > 0;
+        return swallow_release;
+    }
+    if (swallow_release) {
+        swallow_release = false;
+        return true;
+    }
+    if (held || !listener_until || (int)(listener_until - now) <= 0)
+        return false;
+    presses = (presses + 1) & 0x7fffffffU;
+    return true;
+}
+
+static int
+button_poll(SYSCTLFN_ARGS)
+{
+    struct sysctlnode node = *rnode;
+    int value = presses;
+    node.sysctl_data = &value;
+    int error = sysctl_lookup(SYSCTLFN_CALL(&node));
+    if (error || !newp) return error;
+    if (value != 0 && value != 1) return EINVAL;
+    listener_until = value ? getticks() + 6 * hz : 0;
+    return 0;
+}
 #else
 static int interval = 1;
 #endif
@@ -191,6 +227,7 @@ boxer_sleep(void)
     for (unsigned i = 0; i < __arraycount(gpio); i++)
         GPIO(gpio[i]) = pins[i];
     wake = PM(POWMAN_PEDR);
+    if (wake & 1) ignore_until = getticks() + hz;
     PM(POWMAN_PEDR) = wake;
     PM(POWMAN_PWER) = pwer;
     PM(POWMAN_PRER) = rising;
@@ -454,6 +491,9 @@ SYSCTL_SETUP(sysctl_str_setup, "Experimental Zaurus sleep")
     sysctl_createv(clog, 0, &node, NULL, CTLFLAG_READONLY, CTLTYPE_STRING,
         "power", SYSCTL_DESCR("C860 live AC GPIO and MAX1111 input"),
         read_power_sample, 0, NULL, 96, CTL_CREATE, CTL_EOL);
+    sysctl_createv(clog, 0, &node, NULL, CTLFLAG_READWRITE, CTLTYPE_INT,
+        "button", SYSCTL_DESCR("Short Power count, write 1 to listen for six seconds"),
+        button_poll, 0, NULL, sizeof(int), CTL_CREATE, CTL_EOL);
     sysctl_createv(clog, 0, &node, NULL, CTLFLAG_READWRITE, CTLTYPE_INT,
         "interval", SYSCTL_DESCR("RTC wake delay in seconds"), set_interval,
         0, NULL, sizeof(int), CTL_CREATE, CTL_EOL);

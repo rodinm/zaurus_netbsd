@@ -31,7 +31,7 @@
                  data->use_mitshm = SDL_TRUE;
                  *pixels = shminfo->shmaddr;
 +                SDL_ZaurusFB_Window(display, data->xwindow, X11_XTranslateCoordinates,
-+                                    *pixels, *pitch, w, h, data->ximage->bits_per_pixel);
++                                    *pixels, *pitch, w, h, data->ximage->bits_per_pixel, !!(window->flags & SDL_WINDOW_FULLSCREEN));
                  return 0;
              }
          }
@@ -40,7 +40,7 @@
      }
      data->ximage->byte_order = (SDL_BYTEORDER == SDL_BIG_ENDIAN) ? MSBFirst : LSBFirst;
 +    SDL_ZaurusFB_Window(display, data->xwindow, X11_XTranslateCoordinates,
-+                        *pixels, *pitch, w, h, data->ximage->bits_per_pixel);
++                        *pixels, *pitch, w, h, data->ximage->bits_per_pixel, !!(window->flags & SDL_WINDOW_FULLSCREEN));
      return 0;
  }
  

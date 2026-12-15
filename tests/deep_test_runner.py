@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deep Test Runner & Build Verification Framework for NetBSD Zaurus OS.
+Deep Test Runner & Build Verification Framework for reTTYx.
 Executes multi-tier automated validation:
   Tier 1: Pre-flight Static & ABI Verification (<0.5s)
   Tier 2: Runtime Serial, Kernel & Live Binary Execution (~15s)
@@ -212,7 +212,7 @@ class DeepTestRunner:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Deep Test Framework for NetBSD Zaurus OS Builds")
+    parser = argparse.ArgumentParser(description="Deep Test Framework for reTTYx Builds")
     parser.add_argument("--fast", "-f", action="store_true", help="Run Tier 1 (Preflight) + Tier 2 (Serial Runtime) (~15s)")
     parser.add_argument("--preflight", "-p", action="store_true", help="Run Tier 1 Pre-flight only (<0.5s)")
     parser.add_argument("--serial", "-s", action="store_true", help="Run Tier 2 Serial Runtime only (~15s)")

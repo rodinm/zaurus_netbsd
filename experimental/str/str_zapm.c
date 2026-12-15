@@ -47,7 +47,11 @@ str_power_block(void)
     if (!sc || !ZAURUS_ISC860 || !mutex_tryenter(&sc->sc_mtx)) return 1;
     int ac = zapm_get_ac_state(sc);
     int adc = max1111_adc_value_avg(JK_VAD, 1);
+    /* RTC maintenance wakes may precede the next APM poll. Use a fresh
+     * reading as well as the cached percentage (C860 no-AC 40% = 189). */
+    int volt = zapm_get_battery_volt();
     int reason = power_reason(sc, ac, adc, ac == zapm_get_ac_state(sc));
+    if (!reason && (volt < 189 || volt > 255)) reason = 6;
     mutex_exit(&sc->sc_mtx);
     return reason;
 }

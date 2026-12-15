@@ -16,6 +16,7 @@
  * the frame rate goes to stderr (/var/log/games.log). Sound: i_sound_zaurus.c.
  */
 
+#include "../../experimental/w100/game_video.h"
 #include "doomkeys.h"
 #include "doomgeneric.h"
 #include "i_video.h"
@@ -342,8 +343,18 @@ void DG_DrawFrame(void)
     }
 
     t0 = now_ms();
-    if (s_fb)
-        draw_direct();
+    int presented = 0;
+    if (s_fb && gv_start()) {
+        static uint16_t pixels[320 * 200];
+        const uint8_t *indices = (const uint8_t *)DG_ScreenBuffer;
+        for (int i = 0; i < 320 * 200; i++)
+            pixels[i] = (uint16_t)s_lut[indices[i]];
+        presented = gv_present(pixels, 320, 200, 320, s_full);
+        s_prev_valid = 0;
+    }
+    if (s_fb) {
+        if (!presented) draw_direct();
+    }
     else
         draw_x11();
     s_draw_ms += now_ms() - t0;

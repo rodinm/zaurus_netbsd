@@ -60,6 +60,9 @@ def main():
                          "result = 0", "elapsed = 1", "wake = 8"):
                 check("hw.str."+item in log, log)
             check(re.search(r"(?m)^ALIVE$",log), log)
+            trace=guest('cat "$(cat /var/run/exchange.logdir)/str.txt"')
+            check(re.search(r"(?m)^request .*cycles=0 ",trace),trace)
+            check(re.search(r"(?m)^return .*errno=0 .*cycles=1 .*resumed=1 ",trace),trace)
             shot("q u","unix")
             check(re.search(r"(?m)^\d+$",guest("pgrep -x '(.*/)?pda_unix'")), "post-resume UI")
             print("PASS STR desktop")

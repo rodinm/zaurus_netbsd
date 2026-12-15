@@ -5,6 +5,11 @@ cd "$(dirname "$0")/.."
 root=$PWD
 src=${STR_SRC:-$root/src}
 out=$root/build/str
+if [[ ${1:-} == C860_W100 ]]; then
+    [[ $# == 1 ]] || exit 2
+    out=$(mktemp -d /private/tmp/str-w100.XXXXXXXX)
+    trap 'rm -rf "$out"' EXIT
+fi
 tools=$root/build/tools/bin
 sys=$out/sys
 mkdir -p "$sys/arch/zaurus/conf"
@@ -28,7 +33,24 @@ done
 cp config/ZAURUS_{C860,QEMU} "$sys/arch/zaurus/conf/"
 cp experimental/str/ZAURUS_* "$sys/arch/zaurus/conf/"
 cp experimental/str/str*.[cS] "$sys/arch/zaurus/"
-sed 's@arch/zaurus/dev/zapm.c@arch/zaurus/str_zapm.c@' "$src/sys/arch/zaurus/conf/files.zaurus" > "$sys/arch/zaurus/conf/files.zaurus"
+# A fresh W100 overlay cannot rely on a previous STR build's patched dev/.
+# Materialize a private driver for both kernels, never edit the source tree.
+z="$sys/arch/zaurus"
+power="$src/sys/arch/zaurus/dev/zapm.c"
+if grep -Fq 'ZAURUS_ISC860 ? high : !high' "$power"; then
+    cp "$power" "$z/str_power.c.new"
+else
+    patch -s -F 0 -o "$z/str_power.c.new" "$power" < patches/kernel-zaurus-c860-zapm-ac.patch
+fi
+grep -Fq 'ZAURUS_ISC860 ? high : !high' "$z/str_power.c.new"
+grep -Fq 'sc->sc_temp < 0' "$z/str_power.c.new"
+mv "$z/str_power.c.new" "$z/str_power.c"
+sed -i '' 's@<zaurus/dev/zapm.c>@"str_power.c"@' "$z/str_zapm.c"
+grep -Fq '#include "str_power.c"' "$z/str_zapm.c"
+python3 tests/c860_ac.py "$z/str_power.c"
+patch -s -o "$sys/arch/zaurus/str_zkbd.c.new" "$src/sys/arch/zaurus/dev/zkbd.c" < experimental/str/zkbd.patch
+mv "$sys/arch/zaurus/str_zkbd.c.new" "$sys/arch/zaurus/str_zkbd.c"
+sed 's@arch/zaurus/dev/zkbd.c@arch/zaurus/str_zkbd.c@;s@arch/zaurus/dev/zapm.c@arch/zaurus/str_zapm.c@' "$src/sys/arch/zaurus/conf/files.zaurus" > "$sys/arch/zaurus/conf/files.zaurus"
 cat >> "$sys/arch/zaurus/conf/files.zaurus" <<'END'
 
 file arch/zaurus/str.c
@@ -36,8 +58,17 @@ file arch/zaurus/str_cpu.S
 END
 if (( $# == 0 )); then set -- QEMU C860; fi
 for machine in "$@"; do
-    case $machine in QEMU|C860) ;; *) exit 2 ;; esac
+    case $machine in
+        QEMU|C860) ;;
+        C860_W100)
+            machine=C860
+            cp experimental/w100/*.h "$sys/arch/zaurus/"
+            python3 experimental/w100/overlay.py "$src/sys/arch/zaurus" "$sys/arch/zaurus"
+            ;;
+        *) exit 2 ;;
+    esac
     name=ZAURUS_${machine}_STR
+    if [[ $1 == C860_W100 ]]; then name=${name}_W100; fi
     obj=$out/$name
     mkdir -p "$obj"
     "$tools/nbconfig" -s "$sys" -b "$obj" "$sys/arch/zaurus/conf/$name"
@@ -47,5 +78,6 @@ for machine in "$@"; do
         limit=$(sed -n 's|^static u_int bsdimage\[\([0-9]*\)/sizeof(u_int)\];.*|\1|p' "$src/sys/arch/zaurus/stand/zbsdmod/zbsdmod.c")
         test "$(wc -c < "$obj/netbsd")" -lt "$limit"
     fi
-    cp "$obj/netbsd" "$out/netbsd-$name"
+    mkdir -p "$root/build/str"
+    cp "$obj/netbsd" "$root/build/str/netbsd-$name"
 done

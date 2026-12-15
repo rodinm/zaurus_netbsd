@@ -1,6 +1,6 @@
 /*
- * pda_idle — power saving for the Zaurus desktop. Experimental manual
- * suspend is separate from the display policy and is never invoked here.
+ * pda_idle — power saving for the Zaurus desktop. Automatic sleep requires
+ * a Boxer STR kernel with the short power button interface.
  *
  *   after dim_after s without input       backlight brightness -> dim_brightness
  *   after backlight_off_after s            backlight off
@@ -42,6 +42,7 @@
 #include "../pda/pda_dev.h"	/* the kept brightness */
 
 #include "policy.h"
+#include "sleep_policy.h"
 #include "../pda/display_power.h"
 #include "../pda/position.h"
 #include "../pda/session.h"
@@ -52,8 +53,9 @@
 static struct {
 	long dim_after, backlight_off_after, poweroff_after, warn_before;
 	int dim_brightness, eco;
+	long sleep_after, lid_sleep;
 	char keepalive[256];
-} conf = { 30, 120, 900, 30, 1, 0, "pda_player" };
+} conf = { 30, 120, 900, 30, 1, 0, 300, 3, "pda_player" };
 
 enum state { ACTIVE, DIMMED, DARK };
 
@@ -118,6 +120,8 @@ load_conf(void)
 		else if (strcmp(k, "poweroff_after") == 0)      conf.poweroff_after = atol(v);
 		else if (strcmp(k, "warn_before") == 0)         conf.warn_before = atol(v);
 		else if (strcmp(k, "dim_brightness") == 0)      conf.dim_brightness = atoi(v);
+		else if (strcmp(k, "sleep_after") == 0)        conf.sleep_after = atol(v);
+		else if (strcmp(k, "lid_sleep") == 0)          conf.lid_sleep = atol(v);
 		else if (strcmp(k, "battery_eco") == 0)         conf.eco = atoi(v);
 		else if (strcmp(k, "keepalive") == 0)
 			strlcpy(conf.keepalive, v, sizeof(conf.keepalive));
@@ -312,6 +316,98 @@ poweroff(const char *why)
 	exit(1);
 }
 
+/* Only Boxer STR has the short-button lease. A plain read is side-effect
+ * free, so sysctl hw.str and the ordinary kernels retain their behavior. */
+static int
+button_count(void)
+{
+    int count, listen = 1;
+    size_t n = sizeof(count);
+    if (sysctlbyname("hw.str.button", &count, &n, &listen, sizeof(listen)))
+        return -1;
+    return count;
+}
+
+static int
+str_write(const char *name, int value)
+{
+    return sysctlbyname(name, NULL, NULL, &value, sizeof(value));
+}
+
+static int
+can_sleep(void)
+{
+    char buf[96] = {0};
+    size_t n = sizeof(buf);
+    if (quit || reload || sysctlbyname("hw.str.power", buf, &n, NULL, 0) ||
+        !strstr(buf, " gate=0")) return 0;
+    if (strcmp(conf.keepalive,"pda_player") && keepalive_running()) return 0;
+    /* Fail closed on a pgrep error, even with an empty keepalive setting. */
+    return system("/usr/bin/pgrep -x '(.*/)?(pda_player|pda-unpack|tar|pax|dd|cp|mv|fsck|shutdown)' >/dev/null; test $? -eq 1") == 0;
+}
+
+static int
+quiet_input(void)
+{
+    Window root = DefaultRootWindow(dpy), child;
+    int x, y, u, v;
+    unsigned mask;
+    char keys[32], clear[32] = {0};
+    XQueryKeymap(dpy, keys);
+    return !memcmp(keys, clear, sizeof(keys)) &&
+        XQueryPointer(dpy, root, &root, &child, &x, &y, &u, &v, &mask) &&
+        !(mask & (Button1Mask | Button2Mask | Button3Mask));
+}
+
+/* The desktop has its own one-shot alarm. Restore it after the automatic
+ * session. Each RTC maintenance pass returns all devices to the kernel and
+ * rechecks power and input before another bounded sleep. */
+static int
+sleep_session(enum sleep_reason why, int closed, int button, XScreenSaverInfo *info)
+{
+    int saved = sensor("hw.str.interval"), slept = 0, expected = saved;
+    if (saved < 10 || !can_sleep() || !quiet_input()) return 0;
+    if (st == ACTIVE) {
+        saved_brightness = get_param(WSDISPLAYIO_PARAM_BRIGHTNESS);
+        pda_light_save(saved_brightness);
+    }
+    set_param(WSDISPLAYIO_PARAM_BACKLIGHT, 0);
+    st = DARK;
+    publish_dark(dpy, 1);
+    XSync(dpy, False);
+    for (;;) {
+        int seconds = sensor("hw.str.verified") == 1 ? 900 : 10;
+        int before = sensor("hw.str.cycles");
+        if (before < 0 || quit || reload || !quiet_input() ||
+            (read_position() == POS_CLOSED) != closed ||
+            button_count() != button || (!closed && why == INACTIVE &&
+            idle_seconds(info) < conf.sleep_after) ||
+            sensor("hw.str.interval") != expected) break;
+        if (seconds != expected && str_write("hw.str.interval", seconds)) break;
+        expected = seconds;
+        if (quit || reload || str_write("hw.str.request", 3)) {
+            fprintf(stderr, "pda_idle: suspend refused, blocker %d\n", sensor("hw.str.blocked"));
+            break;
+        }
+        slept = 1;
+        unsigned wake = (unsigned)sensor("hw.str.wake");
+        int elapsed = sensor("hw.str.elapsed");
+        fprintf(stderr, "pda_idle: STR trigger=%d elapsed=%d wake=0x%08x cycles=%d\n",
+            why, elapsed, wake, sensor("hw.str.cycles"));
+        if (sensor("hw.str.cycles") != before + 1 ||
+            sensor("hw.str.resumed") != 1 || sensor("hw.str.frozen") != 0 ||
+            !maintenance_wake(wake, elapsed, seconds, sensor("hw.str.verified"))) break;
+        /* Allow both hinge samples and any pending key events to arrive. */
+        usleep(600000);
+        usleep(600000);
+        if (!can_sleep() || (!closed && idle_seconds(info) < 1)) break;
+    }
+    if (!slept && !closed) restore_backlight(&st, "sleep cancelled");
+    if (expected != saved && sensor("hw.str.interval") == expected)
+        (void)str_write("hw.str.interval", saved);
+    return slept;
+}
+
 static void
 on_hup(int sig)
 {
@@ -347,8 +443,10 @@ main(void)
 	int ev_base, err_base, light, kept, lmin, lmax;
 	long idle, dim, dark, wait;
 	struct battery_poll battery = { 0 };
+	struct sleep_policy policy = { 0 };
+	int button = sensor("hw.str.button");
 	int critical, eco, last_position = -1;
-	time_t opened = -1, music_until = 0, closed_at = 0;
+	time_t next_log = 0, opened = -1, music_until = 0, closed_at = 0;
 	long closed_idle = 0;
 	enum state previous = ACTIVE;
 
@@ -396,9 +494,14 @@ main(void)
 		}
 		time_t now = monotonic_seconds();
 		int pos = read_position();
-		int sample = now >= battery.next || pos != last_position;
-		if (pos != last_position) battery.next = 0;
+		int old_ac = ac_state;
+		int sample = now >= next_log || pos != last_position || !battery.next;
+		if (pos != last_position) {
+			battery.next = 0;
+			policy.retry = 0;
+		}
 		critical = poll_battery(&battery, now, power_state);
+		watch_unplug(&battery, now, ac_state, conf.eco, st != DARK && pos != POS_CLOSED);
 		eco = battery.on_battery ? conf.eco : 0;
 		dim = screen_timeout(conf.dim_after, eco, 0);
 		dark = screen_timeout(conf.backlight_off_after, eco, 1);
@@ -439,12 +542,17 @@ main(void)
 			publish_dark(dpy, 1);
 			fprintf(stderr, "pda_idle: idle %lds, backlight off\n", idle);
 		}
-		if (sample || previous != st) {
+		if (sample || previous != st || old_ac != ac_state || critical) {
+			if (sample) next_log = now + 60;
 			char status[128];
 			snprintf(status, sizeof(status), "%s %d %ld %ld %ld %d",
 			    st == DARK ? "off" : st == DIMMED ? "dim" : "on",
 			    eco, dim, dark, conf.poweroff_after, lid_closed);
 			session_put("policy", status);
+			if (button >= 0) {
+				snprintf(status, sizeof(status), "%ld %ld", conf.sleep_after, conf.lid_sleep);
+				session_put("sleep", status);
+			}
 			record_power(now, pos, critical);
 		}
 		previous = st;
@@ -455,6 +563,27 @@ main(void)
 				poweroff("battery empty");
 			battery.next = 0;
 			continue;
+		}
+		if (button >= 0) {
+			int count = button_count();
+			enum sleep_reason reason = sleep_due(&policy, now,
+			    count >= 0 && count != button, lid_closed, now - closed_at,
+			    idle, conf.lid_sleep, conf.sleep_after);
+			if (count >= 0) button = count;
+			if (count >= 0 && reason != NO_SLEEP) {
+				int slept = sleep_session(reason, lid_closed, button, info);
+				time_t after = monotonic_seconds();
+				policy.retry = after + 30;
+				if (slept || reason == POWER_KEY) {
+					policy.lid_done = lid_closed;
+					opened = after;
+					closed_at = after;
+					closed_idle = 0;
+					if (!lid_closed) restore_backlight(&st, "wake");
+					battery.next = 0;
+					continue;
+				}
+			}
 		}
 		if (conf.poweroff_after > 0 && idle >= conf.poweroff_after - conf.warn_before) {
 			if (now < music_until || keepalive_running()) {
