@@ -942,7 +942,7 @@ NoTitle
   "NES"
   "nes"
   "FALLOUT"
-  "reTTYx Shell"
+  "reTTYx Z860 Shell"
   "System Info"
 }
 
@@ -955,7 +955,7 @@ NoBorder
   "NES"
   "nes"
   "FALLOUT"
-  "reTTYx Shell"
+  "reTTYx Z860 Shell"
   "System Info"
 }
 

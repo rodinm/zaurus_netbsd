@@ -1,4 +1,4 @@
-# reTTYx — NetBSD 10.2 image for the Sharp Zaurus SL-C860.
+# reTTYx Z860 — NetBSD 10.2 image for the Sharp Zaurus SL-C860.
 # Every step is a script in scripts/; each one skips work that is already done.
 #
 #   make            everything: QEMU, sources, sets, toolchain, sysroot, kernels, image

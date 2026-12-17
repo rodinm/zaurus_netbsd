@@ -1,10 +1,10 @@
-# reTTYx · Pocket UNIX — NetBSD 10.2 for the Sharp Zaurus SL-C860
+# reTTYx Z860 · Pocket UNIX — NetBSD 10.2 for the Sharp Zaurus SL-C860
 
 [Русская версия](README.ru.md) · [Download the image](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Boot guide](docs/HARDWARE_BOOT.md) · [User guide](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md)
 
-![reTTYx · Pocket UNIX](docs/screenshots/rettyx.png)
+![reTTYx Z860 · Pocket UNIX](docs/screenshots/rettyx.png)
 
-**reTTYx** is the new name of `zaurus_os`. [Read the guide for the development branch](docs/GUIDE.en.md).
+**reTTYx Z860** is the new name of `zaurus_os`. [Read the guide for the development branch](docs/GUIDE.en.md).
 
 Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger CompactFlash card. The original Sharp firmware stays in NAND. Use the keyboard for a tabbed terminal, or fold the screen into tablet mode to browse files and draw with the stylus.
 
@@ -22,7 +22,7 @@ Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger Compact
 | **Games** | **Settings** |
 | ![Freedoom, the NES test ROM and entries that need game data](docs/screenshots/games.png) | ![Clock, brightness, volume and battery settings](docs/screenshots/settings.png) |
 
-The splash, desktop and game catalog show the new reTTYx interface in QEMU. The other screenshots show v20261214. The downloadable v20261215 image still has the previous theme.
+The splash and Home show the reTTYx Z860 development build in QEMU. The other screenshots show earlier builds. The downloadable v20261215 image retains its original theme.
 
 - **Sketch** — press **D** or tap Sketch. Choose a pen colour and width, undo a stroke, or save a BMP in `Sketches/` on the FAT partition.
 - **Terminal** — **Tab** completes commands and paths. **Ctrl+T** opens a tab. **Ctrl+N** and **Ctrl+P** switch tabs.

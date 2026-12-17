@@ -64,7 +64,7 @@ Version: ${VERSION}
 Architecture: arm
 Priority: optional
 Section: Applications
-Maintainer: reTTYx
+Maintainer: reTTYx Z860
 Description: ${desc}
 EOF
     if [ -n "${postinst}" ]; then

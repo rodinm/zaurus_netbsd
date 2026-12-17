@@ -34,7 +34,9 @@ static inline void rettyx_startup(void) {
             fill_rect(x,y,2,2,i%5 ? far : UI_MINT);
     }
     rettyx_logo(145,80,10);
-    draw_string(236,174,"P O C K E T   U N I X",UI_MUTED,1);
+    fill_rect(194,168,56,26,UI_MINT);
+    draw_string(206,173,"Z860",UI_BG,1);
+    draw_string(274,173,"P O C K E T   U N I X",UI_MUTED,1);
     for (int y=-76; y<30; y+=2) {
         int dx=0;
         while ((dx+1)*(dx+1)+y*y<=76*76) dx++;

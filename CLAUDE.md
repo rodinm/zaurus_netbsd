@@ -1,4 +1,4 @@
-# reTTYx — NetBSD 10.2 для Sharp Zaurus SL-C860
+# reTTYx Z860 — NetBSD 10.2 для Sharp Zaurus SL-C860
 
 Общение с пользователем — на русском.
 

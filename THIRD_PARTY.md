@@ -1,10 +1,10 @@
 # Third-party software
 
-The original reTTYx code (scripts, `apps/`, tests, documents) is under the BSD 2-Clause
+The original reTTYx Z860 code (scripts, `apps/`, tests, documents) is under the BSD 2-Clause
 licence in `LICENSE`, unless a file says otherwise. The card image also holds
 software from other projects. Each keeps its own licence, listed below. The image
 has the licence texts in `/usr/share/doc/zaurus_os/` and next to the programs. The
-release sources (`reTTYx-<version>-sources.tar.gz`) hold the source of every
+release sources (`reTTYx-Z860-<version>-sources.tar.gz`) hold the source of every
 component built from patched code.
 
 ## In the card image

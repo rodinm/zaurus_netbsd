@@ -1,4 +1,4 @@
-# reTTYx Roadmap
+# reTTYx Z860 Roadmap
 
 [План для C860 и критерии проверки на устройстве](PLAN-C860.md) · 2026-12-15.
 

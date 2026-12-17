@@ -1,6 +1,6 @@
-# reTTYx — user guide (Sharp Zaurus SL-C860)
+# reTTYx Z860 — user guide (Sharp Zaurus SL-C860)
 
-The reTTYx splash appears for up to 1.5 seconds when X11 starts. Tap or press a key to skip it. Run `touch /etc/rettyx-nosplash` to disable it at the next X11 startup. Remove the file to restore it.
+The reTTYx Z860 splash appears for up to 1.5 seconds when X11 starts. Tap or press a key to skip it. Run `touch /etc/rettyx-nosplash` to disable it at the next X11 startup. Remove the file to restore it.
 
 NetBSD 10.2 with a handheld desktop: games (Doom, Fallout, NES), files, a terminal,
 music. The CF card has a FAT partition "ZAURUS" (readable on a Mac or a PC) and a

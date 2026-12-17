@@ -87,7 +87,9 @@ static void draw_string(int x, int y, const char *s, uint16_t fg, int scale) {
 
 static inline void ui_header(const char *title) {
     fill_rect(0, 0, ui_w, 46, UI_BAR);
-    rettyx_logo(20, 12, 3);
+    rettyx_logo(12, 16, 2);
+    fill_rect(90,12,40,22,UI_MINT);
+    draw_string(94,15,"Z860",UI_BG,1);
     fill_rect(137, 12, 1, 22, UI_BORDER);
     draw_string(150, 16, title, UI_TEXT, 1);
     fill_rect(0, 46, ui_w, 2, UI_PANEL);
