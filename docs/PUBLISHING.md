@@ -77,6 +77,13 @@ Include a short Russian summary in the release notes, for example
 
     <!-- telegram: В меню появились управление сеансом и график заряда. -->
 
-Otherwise the release title is used. The workflow adds the version and release
-link. If delivery fails, check the channel before posting manually. Reruns
-skip delivery to avoid duplicates.
+Keep the summary under 280 characters. Otherwise the release title or the
+first two bullet points supply the text. The workflow adds the tag and link.
+
+Attach one or two screenshots named `telegram-1.png` and `telegram-2.png`
+to the release draft before publishing. JPEG also works. Without attachments
+or if Telegram rejects the images, the workflow posts text only. On timeout
+check the channel manually. Reruns skip delivery to avoid duplicates.
+
+The [Desktop 3.2 preview](PREVIEW-Z860.md) includes sample copy and two
+QEMU screenshots. Use them only for a release that includes these features.
