@@ -102,7 +102,7 @@ xz -dc zaurus_cf_public-20261215.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ### Запуск из штатного Linux Sharp
 1. **Без терминала (рекомендуется):** в настройках Sharp → Add/Remove Software установите
    `netbsd-boot_1.1_arm.ipk` из папки `Documents/Install_Files` на CF-карте, затем нажмите
-   значок **NetBSD** в меню приложений (или установите `netbsd-autoboot_1.1_arm.ipk` для
+   значок **reTTYx Z860** (**NetBSD** в старых сборках) в меню приложений (или установите `netbsd-autoboot_1.1_arm.ipk` для
    автоматической загрузки NetBSD при наличии карты).
 2. **Из терминала Sharp:**
    ```bash

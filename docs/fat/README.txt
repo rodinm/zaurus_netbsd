@@ -8,7 +8,7 @@ in English and in Russian. LICENSE.txt, THIRD_PARTY.md: the licences.
   zboot, zbsdmod.o   NetBSD boot loader, started from the Sharp Linux ROM
   Documents/Install_Files/     packages for the Sharp ROM (Settings ->
                                ソフトウェアの追加/削除 -> ソフトウェアをインストール):
-    netbsd-boot_1.1_arm.ipk      "NetBSD" icon (no terminal needed)
+    netbsd-boot_1.1_arm.ipk      "reTTYx Z860" icon ("NetBSD" on older builds) (no terminal needed)
     netbsd-autoboot_1.1_arm.ipk  NetBSD at every power-on while this card is in,
                                  right after the CF card service of the Sharp ROM
                                  (file NOAUTO on this card: stay in the Sharp ROM)

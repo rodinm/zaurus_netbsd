@@ -980,15 +980,15 @@ Color
 
 Menu "ZaurusMenu"
 {
-  " Sharp Zaurus PDA (NetBSD 10.2)" f.title
-  " Return to PDA Home Dashboard"   !"/usr/bin/pda_home &"
+  " reTTYx Z860 (NetBSD 10.2)" f.title
+  " Return to reTTYx Z860"   !"/usr/bin/pda_home &"
   " Terminal (Full Screen)"         !"/usr/bin/pda-term &"
   " Game Catalog"                   !"/usr/bin/pda_games &"
   " Settings (Time, Screen Off)"    !"/usr/bin/pda_settings &"
   " System Info (df -h / top)"      !"/usr/bin/pda-term -title 'System Info' -e sh -c 'df -h; echo \"\"; top; read _' &"
   ""                                f.nop
   " Restart Window Manager"         f.restart
-  " Power Off Zaurus (Safe)"        !"shutdown -p now &"
+  " Power Off reTTYx Z860"        !"shutdown -p now &"
 }
 
 Button1 = : root : f.menu "ZaurusMenu"
@@ -1206,7 +1206,7 @@ play()
 while true; do
     n=$(tracks)
     clear
-    printf '\033[30;43m ZAURUS \033[0m   Music    /    %s tracks\n\n' "$n"
+    printf '\033[30;43m reTTYx Z860 \033[0m   Music    /    %s tracks\n\n' "$n"
     printf '  \033[36m1\033[0m   Play all\n  \033[36m2\033[0m   Choose a track\n\n'
     printf '  \033[36m3\033[0m   Test tone\n  \033[36m4\033[0m   Audio status\n\n'
     printf '  \033[36mQ\033[0m   Back to Home\n\n'

@@ -8,7 +8,7 @@ NetBSD partition. How to prepare the card and start NetBSD from the Sharp firmwa
 `docs/HARDWARE_BOOT.md` (in Russian; the short version is in `README.md`).
 
 ## Turning it on and off
-- **Start**: the "NetBSD" icon in the Sharp firmware (or automatically, if
+- **Start**: the "reTTYx Z860" icon ("NetBSD" in older versions) in the Sharp firmware (or automatically, if
   `netbsd-autoboot` is installed). The desktop appears in about 30–40 s.
 - **Power off**: card 6 "Power" then Y, or hold the power button for 1 s. The backlight
   goes dark first, and a few seconds later the device is off.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/build_ipk.sh — packages for the Sharp firmware (Settings -> ソフトウェアの追加/削除)
 # that boot NetBSD from the CF card without a terminal (apps/sharp/netbsd-boot):
-#   netbsd-boot_<v>_arm.ipk      "NetBSD" icon in the Applications tab
+#   netbsd-boot_<v>_arm.ipk      "reTTYx Z860" icon in the Applications tab
 #   netbsd-boot-now_<v>_arm.ipk  boots NetBSD a few seconds after it is installed
 #                                (the installer runs as root, no su needed)
 #   netbsd-autoboot_<v>_arm.ipk  boots NetBSD at every power-on when our card is in:
@@ -79,11 +79,11 @@ EOF
         mkdir -p "${d}/data/${QPE}/apps/Applications" "${d}/data/${QPE}/pics"
         cat > "${d}/data/${QPE}/apps/Applications/netbsd.desktop" <<EOF
 [Desktop Entry]
-Comment=Boot NetBSD from the CF card
+Comment=Boot reTTYx Z860 from the CF card
 Exec=${bin}
 Icon=netbsd
 Type=Application
-Name=NetBSD
+Name=reTTYx Z860
 EOF
         make_icon "${d}/data/${QPE}/pics/netbsd.png"
     fi
@@ -116,7 +116,7 @@ fi'
 AUTOBOOT_POSTINST="${QPE_UNHOOK}
 cat > ${RC5} << 'EOF'
 #!/bin/sh
-# reTTYx (netbsd-autoboot.ipk): NetBSD from the CF card right after the card
+# reTTYx Z860 (netbsd-autoboot.ipk): NetBSD from the CF card right after the card
 # service, before network, USB and Qtopia; no card or NOAUTO on it: Sharp ROM
 [ \"\$1\" = start ] && [ -x /home/QtPalmtop/bin/netbsd-autoboot ] && /home/QtPalmtop/bin/netbsd-autoboot
 exit 0

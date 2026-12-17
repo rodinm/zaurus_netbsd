@@ -104,7 +104,7 @@ Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
 ### Booting from Stock Sharp Linux
 1. **Without a terminal (recommended):** in Sharp Settings → Add/Remove Software, install
    `netbsd-boot_1.1_arm.ipk` from `Documents/Install_Files` on the CF card, then tap the
-   **NetBSD** icon in Applications (or install `netbsd-autoboot_1.1_arm.ipk` to boot
+   **reTTYx Z860** icon (**NetBSD** on older builds) in Applications (or install `netbsd-autoboot_1.1_arm.ipk` to boot
    NetBSD automatically whenever the card is inserted).
 2. **From the Sharp terminal:**
    ```bash
