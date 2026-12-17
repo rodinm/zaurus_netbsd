@@ -59,3 +59,24 @@ archive.org as well.
 - Test the public image on a real C860 (at least boot, Doom/Freedoom, NES, power off).
 - Update the "On a real SL-C860 / In QEMU" table in `README.md` and `README.ru.md`.
 - Check `LICENSE` (currently credited to "the zaurus_os authors").
+
+## Telegram · @textdumptxt
+
+The GitHub Actions workflow **Telegram release news** announces published
+stable releases in @textdumptxt. Drafts, prereleases, edits, pushes and reruns
+do not post. Publish from the GitHub UI or an authenticated maintainer CLI.
+A release created by a workflow with its default GITHUB_TOKEN does not trigger
+another workflow.
+
+Create a bot with @BotFather, give it permission to post in the channel and
+save its token as the repository Actions secret `TELEGRAM_BOT_TOKEN`.
+Run **Telegram release news → Run workflow** on main to verify access without
+posting. No token belongs in source files or release notes.
+
+Include a short Russian summary in the release notes, for example
+
+    <!-- telegram: В меню появились управление сеансом и график заряда. -->
+
+Otherwise the release title is used. The workflow adds the version and release
+link. If delivery fails, check the channel before posting manually. Reruns
+skip delivery to avoid duplicates.

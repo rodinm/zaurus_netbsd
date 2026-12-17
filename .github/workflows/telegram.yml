@@ -1,0 +1,75 @@
+name: Telegram release news
+'on':
+  release:
+    types: [published]
+  workflow_dispatch: {} # Check channel permissions without posting.
+
+permissions: {}
+jobs:
+  announce:
+    if: >-
+      github.repository == 'rodinm/zaurus_netbsd' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && github.event.release.draft == false &&
+      github.event.release.prerelease == false && github.run_attempt == 1))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Telegram access or publish a stable release
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        shell: python
+        run: |
+          import http.client
+          import json
+          import os
+          import re
+          from pathlib import Path
+          from urllib.parse import urlencode
+
+          channel = '@textdumptxt'
+          token = os.environ.get('BOT_TOKEN', '').strip()
+          if not token:
+              raise SystemExit('Add TELEGRAM_BOT_TOKEN to repository Actions secrets.')
+
+          def api(method, **params):
+              # Never print the request path or an exception containing the token.
+              conn = http.client.HTTPSConnection('api.telegram.org', timeout=15)
+              try:
+                  conn.request('POST', '/bot' + token + '/' + method, urlencode(params),
+                               {'Content-Type': 'application/x-www-form-urlencoded'})
+                  response = conn.getresponse()
+                  data = json.load(response)
+              except Exception:
+                  raise SystemExit('Telegram request failed. Check the channel before retrying.') from None
+              finally:
+                  conn.close()
+              if response.status != 200 or not data.get('ok'):
+                  raise SystemExit(f'Telegram {method} failed (HTTP {response.status}). Check bot access.')
+              return data['result']
+
+          if os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
+              bot = api('getMe')
+              member = api('getChatMember', chat_id=channel, user_id=bot['id'])
+              if not member.get('can_post_messages'):
+                  raise SystemExit('Grant the bot permission to post in ' + channel)
+              print('Bot can publish in', channel, '– no message sent.')
+          else:
+              event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+              release = event['release']
+              if event['action'] != 'published' or release['draft'] or release['prerelease']:
+                  raise SystemExit(0)
+              tag = release['tag_name']
+              summary = re.search(r'<!--\s*telegram:\s*(.*?)-->', release.get('body') or '', re.S)
+              detail = summary.group(1) if summary else release.get('name') or ''
+              detail = ' '.join(detail.split())
+              detail = detail.removeprefix('reTTYx Z860 ').removeprefix(tag).lstrip(' ·–—:-')
+              if len(detail) > 300:
+                  detail = detail[:299].rsplit(' ', 1)[0] + '…'
+              text = f'Вышел reTTYx Z860 {tag} для Sharp Zaurus SL-C860.'
+              if detail:
+                  text += '\n\n' + detail
+              text += '\n\nСкачать и посмотреть изменения\n' + release['html_url']
+              result = api('sendMessage', chat_id=channel, text=text,
+                           link_preview_options=json.dumps({'is_disabled': True}))
+              print('Published Telegram message', result['message_id'])
