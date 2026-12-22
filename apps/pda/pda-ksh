@@ -8,3 +8,12 @@ PS1='zaurus:$PWD# '
 alias new='tmux new-window -c "$PWD"'
 alias next='tmux next-window'
 alias prev='tmux previous-window'
+if [ -n "${PDA_TAB_HINT:-}" ]; then
+    unset PDA_TAB_HINT
+    # Match the splash colours with shell builtins only.
+    printf '\n  \033[33m   __\033[0m       \033[33mre\033[1;37mTTY\033[0;36mx\033[0m  \033[33mZ860\033[0m  /  Pocket UNIX\n'
+    printf '  \033[33m _/  \\_\033[0m     NetBSD 10.2   arm   640x480\n'
+    printf '  \033[36m~~~~~~~~\033[0m   Sharp Zaurus SL-C860\n\n'
+    printf '  \033[36mTab\033[0m Complete   \033[36mCtrl+T\033[0m New tab   \033[36mfiles\033[0m Browse\n'
+    printf '  \033[36mCtrl+N/P\033[0m Switch tabs        \033[36mexit\033[0m Close tab\n\n'
+fi

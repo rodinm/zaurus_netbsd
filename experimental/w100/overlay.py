@@ -9,7 +9,7 @@ def replace(text, old, new):
     return text.replace(old, new)
 
 driver = (base / "dev/w100.c").read_text()
-driver = replace(driver, "int\nw100_ioctl(", '#include "str_driver.h"\n#include "flip.h"\n\nint\nw100_ioctl(')
+driver = replace(driver, "int\nw100_ioctl(", '#include "str_driver.h"\n#include "flip.h"\n#define WB_SLEEP_DRIVER\n#include "sleep_pages.h"\n\nint\nw100_ioctl(')
 driver = replace(driver, "case W100IO_QVGA:", """case W100IO_FLIP:
         if (!l || kauth_cred_geteuid(l->l_cred)!=0) return EPERM;
         return wb_flip_ioctl(sc, *(uint32_t *)data);
@@ -30,6 +30,9 @@ driver = replace(driver, "if (offset < 0 || (offset >= scr->rinfo.ri_stride", ""
 files = out / "conf/files.zaurus"
 files.write_text(replace(files.read_text(), "arch/zaurus/dev/w100.c",
                          "arch/zaurus/str_w100.c"))
+with (out / "str.c").open() as f:
+    source=f.read()
+(out / "str.c").write_text("#define STR_W100_PAGES 1\n"+source)
 with (out / "str.c").open("a") as f:
     f.write('\n#include "str_gate.h"\n')
 conf = out / "conf/ZAURUS_C860_STR"

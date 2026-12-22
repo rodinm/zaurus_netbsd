@@ -1,0 +1,11 @@
+#!/bin/sh -
+# NetBSD powerd supplies the device name and event.
+case "$2" in
+pressed)
+    if [ -x /usr/bin/pda_home ]; then
+        DISPLAY=:0 /usr/bin/pda_home --poweroff "power button pressed" && exit 0
+    fi
+    exec /sbin/shutdown -p now "power button pressed"
+    ;;
+*) logger -p warning "$0: unsupported event $2 on device $1"; exit 1 ;;
+esac

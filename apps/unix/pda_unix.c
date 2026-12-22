@@ -17,6 +17,11 @@ static int header(lua_State *L) {
     ui_header(luaL_checkstring(L,1));
     return 0;
 }
+static int controls(lua_State *L) {
+    (void)L;
+    window_buttons(WIN_WIDTH);
+    return 0;
+}
 static int button(lua_State *L) {
     ui_button(arg(L,1),arg(L,2),arg(L,3),arg(L,4),luaL_checkstring(L,5),lua_toboolean(L,6));
     return 0;
@@ -44,6 +49,10 @@ static int event(lua_State *L) {
         }
         XEvent e;
         XNextEvent(display,&e);
+        if (close_requested(display,window,&e)) {
+            lua_pushliteral(L,"key"); lua_pushliteral(L,"close");
+            lua_pushliteral(L,""); lua_pushboolean(L,0); return 4;
+        }
         if (e.type==VisibilityNotify) {
             lua_pushstring(L,e.xvisibility.state==VisibilityFullyObscured?"hidden":"visible");
             return 1;
@@ -190,7 +199,7 @@ static int unpack(lua_State *L) {
     return 1;
 }
 static const luaL_Reg methods[]={
-    {"header",header},{"button",button},{"text",text},{"box",box},{"home",home},{"event",event},
+    {"controls",controls},{"header",header},{"button",button},{"text",text},{"box",box},{"home",home},{"event",event},
     {"files",files},{"save",save},{"finish",finish},{"terminal",terminal},{"pack",pack},{"unpack",unpack},
     {NULL,NULL}
 };
@@ -212,6 +221,7 @@ int main(int argc,char **argv) {
     field(L,"muted",UI_MUTED); field(L,"panel",UI_PANEL); field(L,"focus",UI_FOCUS);
     field(L,"mint",UI_MINT); field(L,"orange",UI_ACCENT);
     lua_pushboolean(L,russian); lua_setfield(L,-2,"ru");
+    lua_pushinteger(L,WIN_WIDTH); lua_setfield(L,-2,"control_width");
     lua_pushboolean(L,launcher!=0); lua_setfield(L,-2,"desktop");
     lua_setglobal(L,"screen");
     lua_getglobal(L,"package");

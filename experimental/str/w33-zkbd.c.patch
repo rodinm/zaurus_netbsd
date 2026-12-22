@@ -1,0 +1,150 @@
+--- zkbd.c
++++ zkbd.c
+@@ -49,3 +49,3 @@
+ #include <zaurus/zaurus/zaurus_var.h>
+-#include <zaurus/dev/zkbdmap.h>
++#include "w33_zkbdmap.h"
+ #include <zaurus/dev/scoopvar.h>
+@@ -715,34 +715,59 @@
+ zkbd_hotkey(struct zkbd_softc *sc, int key, int down)
+ {
+-	int changed = sc->sc_okeystate[key] != down;
+-	size_t i;
+-
+-	if (key == ZKBD_C860_KEY_POWER) {
+-		if (changed) {
+-			sc->sc_okeystate[key] = down;
+-			zkbd_power_key(sc, down);
+-		}
+-		return 1;
+-	}
+-	for (i = 0; i < __arraycount(zkbd_hotkeys_c860); i++)
+-		if (zkbd_hotkeys_c860[i].key == key)
+-			break;
+-	if (i == __arraycount(zkbd_hotkeys_c860))
+-		return 0;
+-	if (!changed)
+-		return sc->sc_hotheld[key];
+-	if (down) {
+-		/* Fn held: the key is ours until it goes up again */
+-		if (!sc->sc_keystate[ZKBD_C860_KEY_FN])
+-			return 0;
+-		sc->sc_hotheld[key] = 1;
+-		sc->sc_okeystate[key] = 1;
+-		pmf_event_inject(NULL, zkbd_hotkeys_c860[i].event);
+-		return 1;
+-	}
+-	if (!sc->sc_hotheld[key])
+-		return 0;
+-	sc->sc_hotheld[key] = 0;
+-	sc->sc_okeystate[key] = 0;
+-	return 1;
++	int changed = sc->sc_okeystate[key] != down;
++	size_t i;
++
++	if (key == ZKBD_C860_KEY_POWER) {
++		if (changed) {
++			sc->sc_okeystate[key] = down;
++			zkbd_power_key(sc, down);
++		}
++		return 1;
++	}
++	/* Side jog. Decide once per press so folding or releasing Fn
++	 * cannot turn a held key into an unmatched arrow release. */
++	if (key == 31 || key == 39) {
++		if (!changed)
++			return sc->sc_hotheld[key];
++		if (down) {
++			if (sc->sc_position != ZKBD_POS_OPEN)
++				return 0;
++			sc->sc_hotheld[key] = 1;
++			sc->sc_okeystate[key] = 1;
++			if (sc->sc_keystate[ZKBD_C860_KEY_FN])
++				pmf_event_inject(NULL, key == 31 ?
++				    PMFE_DISPLAY_BRIGHTNESS_DOWN :
++				    PMFE_DISPLAY_BRIGHTNESS_UP);
++			else
++				pmf_event_inject(NULL, key == 31 ?
++				    PMFE_AUDIO_VOLUME_DOWN : PMFE_AUDIO_VOLUME_UP);
++			return 1;
++		}
++		if (!sc->sc_hotheld[key])
++			return 0;
++		sc->sc_hotheld[key] = 0;
++		sc->sc_okeystate[key] = 0;
++		return 1;
++	}
++	for (i = 0; i < __arraycount(zkbd_hotkeys_c860); i++)
++		if (zkbd_hotkeys_c860[i].key == key)
++			break;
++	if (i == __arraycount(zkbd_hotkeys_c860))
++		return 0;
++	if (!changed)
++		return sc->sc_hotheld[key];
++	if (down) {
++		/* Fn held: the key is ours until it goes up again */
++		if (!sc->sc_keystate[ZKBD_C860_KEY_FN])
++			return 0;
++		sc->sc_hotheld[key] = 1;
++		sc->sc_okeystate[key] = 1;
++		pmf_event_inject(NULL, zkbd_hotkeys_c860[i].event);
++		return 1;
++	}
++	if (!sc->sc_hotheld[key])
++		return 0;
++	sc->sc_hotheld[key] = 0;
++	sc->sc_okeystate[key] = 0;
++	return 1;
+ }
+@@ -816,18 +841,21 @@
+  */
+-static void
+-zkbd_set_position(struct zkbd_softc *sc, int pos)
+-{
+-	int old = sc->sc_position;
+-
+-	sc->sc_position = pos;
+-	zkbd_lidclosed = pos == ZKBD_POS_CLOSED;
+-	if (pos == ZKBD_POS_CLOSED) {
+-		if (!sc->sc_lcdoff)
+-			pmf_event_inject(NULL, PMFE_DISPLAY_OFF);
+-	} else if (old == ZKBD_POS_CLOSED) {
+-		sc->sc_lcdoff = false;
+-		pmf_event_inject(NULL, PMFE_DISPLAY_ON);
+-	}
+-	if (sc->sc_wskbddev != NULL)
+-		zkbd_poll(sc);
++static int zkbd_reopens;
++
++static void
++zkbd_set_position(struct zkbd_softc *sc, int pos)
++{
++	int old = sc->sc_position;
++
++	sc->sc_position = pos;
++	zkbd_lidclosed = pos == ZKBD_POS_CLOSED;
++	if (pos == ZKBD_POS_CLOSED) {
++		if (!sc->sc_lcdoff)
++			pmf_event_inject(NULL, PMFE_DISPLAY_OFF);
++	} else if (old == ZKBD_POS_CLOSED) {
++		zkbd_reopens = (zkbd_reopens + 1U) & 0x7fffffff;
++		sc->sc_lcdoff = false;
++		pmf_event_inject(NULL, PMFE_DISPLAY_ON);
++	}
++	if (sc->sc_wskbddev != NULL)
++		zkbd_poll(sc);
+ }
+@@ -848,5 +876,9 @@
+-	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
+-	    CTLTYPE_INT, "position",
+-	    SYSCTL_DESCR("Screen position (0 open, 2 tablet, 3 closed)"),
+-	    NULL, 0, &sc->sc_position, 0, CTL_CREATE, CTL_EOL);
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "position",
++	    SYSCTL_DESCR("Screen position (0 open, 2 tablet, 3 closed)"),
++	    NULL, 0, &sc->sc_position, 0, CTL_CREATE, CTL_EOL);
++	(void)sysctl_createv(NULL, 0, &node, NULL, CTLFLAG_READONLY,
++	    CTLTYPE_INT, "reopens",
++	    SYSCTL_DESCR("Lid reopen count for display refresh"),
++	    NULL, 0, &zkbd_reopens, 0, CTL_CREATE, CTL_EOL);
+ }

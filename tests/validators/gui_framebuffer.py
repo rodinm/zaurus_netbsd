@@ -222,12 +222,12 @@ class GuiFramebufferValidator:
         choices = self._capture_keys(proc, "completion", ["tab"])
         first = self._capture_keys(proc, "first_tab", ["ctrl-u", "ctrl-p"])
         self._save_failure_artifact(choices, "terminal_completion.png")
-        # Default 9x18 profile. The active tab is teal and the inactive one dark.
-        switched = (self._pixel(second, 90, 7)[1] < 100 < self._pixel(second, 160, 7)[1]
-                    and self._pixel(first, 160, 7)[1] < 100 < self._pixel(first, 90, 7)[1])
-        # 'pw' has several completions. Look for the list below the prompt.
+        # Default 9x18 profile with the reTTYx Z860 header. The active tab is teal and the inactive one dark.
+        switched = (self._pixel(second, 140, 7)[1] < 100 < self._pixel(second, 205, 7)[1]
+                    and self._pixel(first, 205, 7)[1] < 100 < self._pixel(first, 140, 7)[1])
+        # 'pw' has several completions. Look for the list below the MOTD and prompt.
         def output(path):
-            return Path(path).read_bytes().split(b"\n", 3)[3][80*640*3:110*640*3]
+            return Path(path).read_bytes().split(b"\n", 3)[3][185*640*3:205*640*3]
         completed = sum(a != b for a, b in zip(output(typed), output(choices))) > 300
         self._sendkeys(proc, ["e", "x", "i", "t", "ret"], pause=0.2)
         time.sleep(1)

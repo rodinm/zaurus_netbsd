@@ -359,6 +359,7 @@ void DG_DrawFrame(void)
         draw_x11();
     s_draw_ms += now_ms() - t0;
     s_frames++;
+    gv_frame(s_fb ? "VGA" : "X11");
 }
 
 void DG_SleepMs(uint32_t ms)

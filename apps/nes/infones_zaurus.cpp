@@ -351,6 +351,7 @@ InfoNES_LoadFrame()
 	int y, x;
 
 	drawn++;
+	gv_frame(fbmem ? "VGA" : "X11");
 	if (fbmem != NULL) {
 		if (scale == 2 && gv_start()) {
 			for (int i = 0; i < NES_DISP_WIDTH * NES_DISP_HEIGHT; i++)

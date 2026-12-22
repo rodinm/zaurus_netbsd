@@ -55,12 +55,27 @@ int main(void)
     write_rect(128,0,64,64,0); verify(); assert(calls==2);
     pixels[100][12]=123;
     write_rect(25,100,1,1,0); verify();
+    setenv("RETTYX_FALLOUT_SCROLL","1",1);
+    w100_open(17);
+    for (int y=0;y<128;y++) for(int i=0;i<96;i++) pixels[y][i]=1+y*96+i;
+    write_rect(0,0,192,128,1); verify();
+    for (int sign=-1;sign<=1;sign+=2) {
+        int prev=calls;
+        for (int y=0;y<128;y++)
+            memmove(pixels[y]+(sign>0?16:0),pixels[y]+(sign<0?16:0),80*4);
+        pixels[31][40]^=123;
+        write_rect(0,0,192,128,0); verify(); assert(calls>prev);
+        prev=calls;
+        memmove(pixels+(sign>0?12:0),pixels+(sign<0?12:0),116*sizeof(pixels[0]));
+        write_rect(0,0,192,128,0); verify(); assert(calls>prev);
+    }
+    int previous=calls;
     failure=ENOTTY;
     memset(pixels,17,sizeof(pixels));
-    write_rect(-4,-2,210,144,0); verify(); assert(!accel.enabled && calls==3);
+    write_rect(-4,-2,210,144,0); verify(); assert(!accel.enabled && calls==previous+1);
     failure=ETIMEDOUT; w100_open(17);
     memset(pixels,33,sizeof(pixels));
-    write_rect(0,0,192,128,0); assert(z.state<0 && calls==4);
+    write_rect(0,0,192,128,0); assert(z.state<0 && calls==previous+2);
     assert(shown[0][0]==0x11111111 && screen[19][7]==0x11111111);
     puts("PRESENTER_OK");
     return 0;

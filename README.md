@@ -1,32 +1,39 @@
-# reTTYx Z860 · Pocket UNIX — NetBSD 10.2 for the Sharp Zaurus SL-C860
+# reTTYx Z860 1.0 · Pocket UNIX for the Sharp Zaurus SL-C860
 
-[Русская версия](README.ru.md) · [Download the image](https://github.com/rodinm/zaurus_netbsd/releases/latest) · [Boot guide](docs/HARDWARE_BOOT.md) · [User guide](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md)
+[По-русски](README.ru.md) · [Download the CF image](https://github.com/rodinm/zaurus_netbsd/releases/tag/v1.0.0) · [Release notes](docs/RELEASE-W33.md) · [Installation](docs/HARDWARE_BOOT.md) · [User guide](docs/GUIDE.en.md)
 
-![reTTYx Z860 · Pocket UNIX](docs/screenshots/rettyx.png)
+**NetBSD 10.2 on a 2 GB or larger CompactFlash card.** The original Sharp firmware stays in NAND. Work in a shell, sketch with the stylus or pick up a book where you left off. All three work offline.
 
-**reTTYx Z860** is the new name of `zaurus_os`. [Read the guide for the development branch](docs/GUIDE.en.md).
+| Home | Personal |
+|---|---|
+| ![Home with five navigation tabs](docs/screenshots/desktop.png) | ![Eight applications including Pen and Books](docs/screenshots/personal.png) |
 
-Boot **NetBSD 10.2** on a **Sharp Zaurus SL-C860** from a 2 GB or larger CompactFlash card. The original Sharp firmware stays in NAND. Use the keyboard for a tabbed terminal, or fold the screen into tablet mode to browse files and draw with the stylus.
+## Desktop 3.2 and W33 sleep
 
-[v20261215 release notes](docs/RELEASE-20261215.md) · Desktop 2.0, offline books and maps, Pocket Unix, and corrected C860 charging detection.
-
-**PXA255 · 400 MHz · 64 MB RAM · 640×480 · ATI Imageon W100**
+- Press **P** to open **Personal**, then **7** for Pen or **8** for Books. **D** and **L** open them directly from the desktop.
+- **−** minimizes a window and **×** closes it. Return to an app from **Running**. Open Session Manager with **C → 3** or Power Center with **C → 5**.
+- **On battery**, close the lid for three seconds to suspend. Open it and press **Power** to resume. Leave the SD slot empty and keep CF inserted while asleep.
+- In **Terminal**, use **Tab** for shell completion, **Ctrl+T** for a new tab and **Ctrl+N/P** to switch tabs.
 
 ## Screenshots
 
-| **Home** | **Sketch** |
+Captured in QEMU. Its separate kernel shows auto sleep as unavailable in Power Center. W33 supports it on the SL-C860.
+
+| Terminal | Running |
 |---|---|
-| ![Six application cards with volume and brightness controls](docs/screenshots/desktop.png) | ![A sailboat and mountains drawn with the pen tool](docs/screenshots/sketch.png) |
-| **Files** | **Terminal** |
-| ![Stylus browser showing the games directory](docs/screenshots/files.png) | ![Two ksh tabs and a list of Tab completions](docs/screenshots/terminal.png) |
-| **Games** | **Settings** |
-| ![Freedoom, the NES test ROM and entries that need game data](docs/screenshots/games.png) | ![Clock, brightness, volume and battery settings](docs/screenshots/settings.png) |
+| ![Terminal](docs/screenshots/terminal.png) | ![Running](docs/screenshots/running.png) |
 
-The splash and Home show the reTTYx Z860 development build in QEMU. The other screenshots show earlier builds. The downloadable v20261215 image retains its original theme.
+| Files | Books |
+|---|---|
+| ![Files](docs/screenshots/files.png) | ![Books](docs/screenshots/books.png) |
 
-- **Sketch** — press **D** or tap Sketch. Choose a pen colour and width, undo a stroke, or save a BMP in `Sketches/` on the FAT partition.
-- **Terminal** — **Tab** completes commands and paths. **Ctrl+T** opens a tab. **Ctrl+N** and **Ctrl+P** switch tabs.
-- **Power** — **B** shows battery statistics. **R** reopens the last supported app after a clean shutdown.
+| Session Manager | Power Center |
+|---|---|
+| ![Session Manager](docs/screenshots/session-manager.png) | ![Power Center](docs/screenshots/power-center.png) |
+
+| Games | Settings |
+|---|---|
+| ![Games](docs/screenshots/games.png) | ![Settings](docs/screenshots/settings.png) |
 
 **What can I play?** The public image includes Freedoom: Phase 1. The NES entry `retro_zaurus.nes` is a diagnostic ROM. A solid orange screen is possible, and there is no gameplay. Press **Q** to return to the catalog. Copy your own `.nes` files to `inbox/` on the FAT partition and reboot.
 
@@ -39,7 +46,7 @@ The splash and Home show the reTTYx Z860 development build in QEMU. The other sc
   - `w100lcd` driver (640×480 16-bit + hardware 320×240 `W100IO_QVGA` mode) and kernel panic
     output rendered over X (`DDB_ONPANIC`).
   - `zkbd` C860 matrix, Fn+1/Fn+2 volume, Fn+3/Fn+4 brightness, power button (short press
-    toggles screen, 1 s hold powers off via `powerd`), and hinge sensors (`hw.zkbd.position`
+    suspends on battery with W33, 1 s hold powers off via `powerd`), and hinge sensors (`hw.zkbd.position`
     for tablet mode and lid-close screen off).
   - `zapm` battery ADC (MAX1111), A/C charging control with temperature/voltage checks,
     critical-battery auto-shutdown, and `zaurus_c860_poweroff()` via the Sharp boot loader.
@@ -82,21 +89,21 @@ PXA270, other screen and keyboard).
 | Doom | works, ~38 fps in `-timedemo` | works |
 | NES (InfoNES) | works, full speed (50/60 fps) | works |
 | Fallout 1 | runs, slow (swaps with 64 MB) | works |
-| Music player, settings, battery/charging status | written, not yet checked on the device | works |
+| Music player, settings, battery/charging status | Audio and charge indicator verified | works |
 | Power off (through the Sharp boot loader), tablet mode | written, not yet checked on the device | works (simulated) |
-| Suspend to RAM | Experimental, unverified on C860 and disabled in the public image | [Separate kernel tests](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/STR.md) |
+| W33 suspend to RAM | Tested on an SL-C860 with an upgraded CF | [Separate STR kernel](docs/STR.md) |
 | A hang in Settings while changing the hour quickly | seen once on the device, cause unknown | not reproduced |
 
 Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Getting the image
 
-Release v20261215 includes `zaurus_cf_public-20261215.img.xz`, the C860 kernel and the
+Release v1.0.0 includes `reTTYx-Z860-1.0.0.img.xz`, the C860 kernel and the
 sources. Write the image to a CF card of 2 GB or more (it grows to
 the whole card on first boot):
 
 ```bash
-xz -dc zaurus_cf_public-20261215.img.xz | sudo dd of=/dev/rdiskN bs=1m
+xz -dc reTTYx-Z860-1.0.0.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ```
 
 Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
@@ -110,14 +117,12 @@ Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
    ```bash
    su
    cd /mnt/cf
-   insmod -f zbsdmod.o
-   ./zboot
+   sh ./go.sh
    ```
-   *(If `/mnt/cf` is mounted `noexec`, copy `zboot` and `zbsdmod.o` to `/tmp` and run from there.)*
 
 On the **first boot**, NetBSD expands to the full CF card and powers off; power on again
 to enable the FFS WAPBL journal. Full details and checklist: [docs/HARDWARE_BOOT.md](docs/HARDWARE_BOOT.md).
-User guide: [docs/GUIDE.en.md](https://github.com/rodinm/zaurus_netbsd/blob/v20261215/docs/GUIDE.en.md).
+User guide: [docs/GUIDE.en.md](docs/GUIDE.en.md).
 
 Your own game data goes into `inbox/` on the card's FAT partition, readable on any
 computer: `doom1.wad`, `*.nes`, Fallout's `master.dat`, `critter.dat` and `data/` in
@@ -148,7 +153,7 @@ The public image uses UTC and includes no commercial game data. You can add your
 
 ## Building
 
-For the published image, start from the [v20261215 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v20261215).
+For the published image, start from the [v1.0.0 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v1.0.0).
 
 Needs macOS with the Xcode Command Line Tools, a few Homebrew packages for QEMU, and
 a **case-sensitive volume** outside iCloud (NetBSD's sources do not build on a

@@ -4,6 +4,9 @@
 dir=/tmp/pda-state
 case ${1-} in
     log) cat "$dir/power.csv"; exit ;;
+    sleep) if [ -s "$dir/sleep.csv" ]; then cat "$dir/sleep.csv"
+           else echo 'No automatic sleep sessions yet'; fi
+           exit ;;
     prepare)
         echo 'Read-only C860 power diagnostics'
         uname -a
@@ -14,7 +17,7 @@ case ${1-} in
         dmesg | grep -E 'w100|pxa|wd0|pcmcia|zaudio|zkbd|ztp|zapm'
         exit ;;
     '') ;;
-    *) echo 'Usage: pda-power [log|prepare]' >&2; exit 2 ;;
+    *) echo 'Usage: pda-power [log|sleep|prepare]' >&2; exit 2 ;;
 esac
 if [ -r "$dir/policy" ]; then
     awk '
@@ -28,9 +31,86 @@ cycles=$(sysctl -n hw.str.cycles 2>/dev/null)
 if sysctl -n hw.str.button >/dev/null 2>&1 && [ -r "$dir/sleep" ]; then
     awk 'function delay(t) {return t>0 ? t "s" : "never"}
         NF==2 {print "STR on battery    Idle " delay($1) "    Lid " delay($2)}' "$dir/sleep"
+    if armed=$(sysctl -n hw.str.armed_seconds 2>/dev/null); then
+        label="W8 Deep Sleep"
+        if profile=$(sysctl -n hw.str.profile 2>/dev/null); then
+            version=W9
+            if cfms=$(sysctl -n hw.str.cf_ms 2>/dev/null); then
+                version=W10
+                if mode=$(sysctl -n hw.str.cf_mode 2>/dev/null); then
+                    version=W11
+                    if tries=$(sysctl -n hw.str.cf_tries 2>/dev/null); then
+                        version=W12
+                        if pre=$(sysctl -n hw.str.cf_pre_ticks 2>/dev/null); then
+                            version=W13
+                            if sysctl -n hw.str.preflight_pct >/dev/null 2>&1 &&
+                               sysctl -n hw.str.resume_pct >/dev/null 2>&1; then
+                                version=W14
+                                if trial=$(sysctl -n hw.str.trial 2>/dev/null); then
+                                    version=W15
+                                    [ "$(sysctl -n hw.str.lab_version 2>/dev/null)" = 16 ] && version=W16
+                                    lab=$(sysctl -n hw.str.lab_version 2>/dev/null)
+                                    if [ "$lab" = 33 ]; then
+                                        version="W33 Stable"
+                                        echo "CF cut $(sysctl -n hw.str.w31_cut)   RTC verified $(sysctl -n hw.str.deep_verified)   VRAM errors $(sysctl -n hw.str.vram_errors)"
+                                    fi
+                                    if [ "$lab" = 18 ] || [ "$lab" = 19 ] || [ "$lab" = 20 ] || [ "$lab" = 21 ] || [ "$lab" = 22 ] || [ "$lab" = 23 ]; then
+                                        echo "Cold step $(sysctl -n hw.str.cold_step)   VRAM errors $(sysctl -n hw.str.vram_errors)   PLL count $(sysctl -n hw.str.freq_before) -> $(sysctl -n hw.str.freq_after)"
+                                    fi
+                                    if [ "$lab" = 17 ] || [ "$lab" = 18 ] || [ "$lab" = 19 ] || [ "$lab" = 20 ] || [ "$lab" = 21 ] || [ "$lab" = 22 ] || [ "$lab" = 23 ]; then
+                                        version=W$lab
+                                        [ "$lab" != 22 ] && [ "$lab" != 23 ] || echo "Panel command step $(sysctl -n hw.str.tg_step)"
+                                        if [ "$lab" = 18 ] && [ "$(sysctl -n hw.str.lab_revision 2>/dev/null)" = 1 ]; then
+                                            version=W18.1
+                                        fi
+                                        if [ "$version" = W18.1 ] || [ "$version" = W19 ] || [ "$version" = W20 ] || [ "$version" = W21 ] || [ "$version" = W22 ] || [ "$version" = W23 ]; then
+                                            echo "W100 config mismatch mask $(sysctl -n hw.str.cold_config)"
+                                        fi
+                                        echo "PXA CKEN $(sysctl -n hw.str.cken_before) -> $(sysctl -n hw.str.sleep_cken) -> $(sysctl -n hw.str.cken_after)"
+                                        echo "W100 SCLK $(sysctl -n hw.str.sclk_before) -> $(sysctl -n hw.str.sclk_sleep) -> $(sysctl -n hw.str.sclk_after)"
+                                    fi
+                                    echo "Trial $trial   CF standby $(sysctl -n hw.str.str_cf_result)   SCOOP $(sysctl -n hw.str.scoop_before) -> $(sysctl -n hw.str.scoop_sleep)"
+                                    echo "W100 $(sysctl -n hw.str.panel_before) -> $(sysctl -n hw.str.panel_sleep) -> $(sysctl -n hw.str.panel_after)"
+                                fi
+                            fi
+                            echo "CF before ${pre}t  kind $(sysctl -n hw.str.cf_pre_kind)  left $(sysctl -n hw.str.cf_pre_left)  flags $(sysctl -n hw.str.cf_pre_flags)"
+                            echo "CF after $(sysctl -n hw.str.cf_post_ticks)t  kind $(sysctl -n hw.str.cf_post_kind)  left $(sysctl -n hw.str.cf_post_left)  flags $(sysctl -n hw.str.cf_post_flags)"
+                        fi
+                        echo "CF probes $tries   First $(sysctl -n hw.str.cf_first)   Blocker $(sysctl -n hw.str.blocked)   Failures $(sysctl -n hw.str.cf_failures)"
+                        echo "CF status $(sysctl -n hw.str.cf_status)   Option after repair $(sysctl -n hw.str.cf_fixed)   IDENTIFY $(sysctl -n hw.str.cf_ident)"
+                    fi
+                    echo "CF mode $mode   Checks $(sysctl -n hw.str.cf_checks)   Recovered $(sysctl -n hw.str.cf_rescued)   Polled $(sysctl -n hw.str.cf_polled)"
+                fi
+                echo "CF ready $(sysctl -n hw.str.cf_ready)  ${cfms}ms  Retries $(sysctl -n hw.str.str_cf_errors)  IRQ lost $(sysctl -n hw.str.str_cf_lost)"
+                echo "CF option $(sysctl -n hw.str.cf_before) -> $(sysctl -n hw.str.cf_after)   IRQ pin $(sysctl -n hw.str.cf_irq)"
+            fi
+            case "$profile" in 0) label="$version A Baseline";; 1) label="$version B Oscillator";; 2) label="$version C Deep";; esac
+        fi
+        echo "$label    RTC ${armed}s    ADC $(sysctl -n hw.str.preflight_adc) -> $(sysctl -n hw.str.resume_adc)"
+    fi
     echo "Wake with Power    Cycles $cycles    Last sleep $(sysctl -n hw.str.elapsed)s"
 else
     echo "Auto sleep disabled    STR ${cycles:+manual, cycles }${cycles:-unavailable}"
+fi
+if [ -s "$dir/sleep-status" ]; then
+    echo "Last STR check    $(cat "$dir/sleep-status")"
+fi
+if [ -s "$dir/sleep.csv" ]; then
+    awk -F, '
+    NF==8 && $1 ~ /^[0-9]+$/ {
+        seconds+=$3; count++; trigger=$2; duration=$3; cycles=$5
+        wake=($4=="00000001" ? "Power" : $4=="80000000" ? "RTC" : "0x" $4)
+        valid=($8==1 && $6>=0 && $7>=0)
+        before=$6; after=$7
+    }
+    END {
+        if (!count) exit
+        printf "Auto STR %d sessions    Total %dh %02dm %02ds\n", count,seconds/3600,seconds/60%60,seconds%60
+        printf "Last %s -> %s    %ds in %d cycles\n",trigger,wake,duration,cycles
+        if (valid) {
+            printf "Cached APM %d%% -> %d%% (may lag across sleep)\n",before,after
+        }
+    }' "$dir/sleep.csv"
 fi
 set -- "$dir/power.csv"
 if [ -r "$dir/previous.csv" ]; then set -- "$dir/previous.csv" "$@"; fi
@@ -45,16 +125,28 @@ $1 ~ /^[0-9]+$/ && NF == 11 {
         else if (dim) low+=dt
         else active+=dt
         if (bat && $3==0) battery+=dt
-    } else start=0
-    wall=$2; last=$1; pct=$4; ac=$3; bat=(ac==0); closed=($5==3); dark=($6=="off"); dim=($6=="dim")
-    if (!bat || pct<0) start=0
+    } else {
+        # APM polls every 60 awake seconds. Skip the first post-STR sample.
+        if (last) settle=$1+90
+        start=0; high=0
+    }
+    wall=$2; last=$1; pct=$4; charge=$10; ac=$3; bat=(ac==0); closed=($5==3); dark=($6=="off"); dim=($6=="dim")
+    if (!bat || charge==1) { settle=last+90; high=0 }
+    if (pct!=100 || !bat || charge==1 || last<settle) high=0
+    else if (!high) high=last
+    measuring=(pct>20 && (last<settle || (pct==100 && last-high<180)))
+    if (!bat || charge==1 || pct<0 || measuring) start=0
     else if (!start) {start=last; initial=pct}
 }
 END {
     if (!last) {print "No samples yet"; exit 1}
     printf "Uptime (awake) %dh %02dm    Sampled on battery %dm\n", last/3600,last/60%60,battery/60
     printf "Display on %ds   Dim %ds   Off %ds   Lid closed %ds\n",active,low,off,lid
-    printf "Power %s    Battery %s\n", (ac==1 ? "AC" : (bat ? "battery" : "unknown")), (pct>=0 ? pct "%" : "unknown")
+    level=(pct>=0 ? pct "%" : "unknown")
+    if (measuring) level="measuring"
+    if (charge==1) level="charging"
+    else if (ac==1) level=(charge==-1 ? "charge error" : charge==2 ? "charge stopped" : "external power")
+    printf "Power %s    Battery %s\n", (ac==1 ? "AC" : (bat ? "battery" : "unknown")), level
     if (start && last-start>=600 && initial>pct)
         printf "Recent drain ~%.1f percentage points/h (%dm)\n",3600*(initial-pct)/(last-start),(last-start)/60
     else print "Drain needs 10+ min awake on battery and a level drop."

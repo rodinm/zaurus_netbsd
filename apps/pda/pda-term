@@ -19,10 +19,15 @@ if [ "$#" -eq 0 ]; then
             [ -c /dev/ttyp$n ] || /sbin/mknod -m 600 /dev/ttyp$n c 7 "$n"
         done
     fi
-    set -- -title 'reTTYx Z860 Shell' -e /usr/bin/tmux -2 -u -L pda -f /etc/pda-tmux.conf new-session -A -s shell
-    if [ -n "${PDA_RESTORE:-}" ] && [ -r /var/db/pda-session ] &&
+    # Multiple tmux command arguments exec ksh directly for the first tab.
+    export ENV=/etc/pda-ksh PDA_TAB_HINT=1
+    set -- -title 'reTTYx Z860 Shell' -e /usr/bin/tmux -2 -u -L pda -f /etc/pda-tmux.conf new-session -A -s shell /bin/ksh -i
+    session=/var/db/pda-session
+    [ "${PDA_RESTORE:-}" != sleep ] || session=/var/db/pda-after-sleep
+    [ "${PDA_RESTORE:-}" != workspace ] || session=/var/db/pda-workspace
+    if [ -n "${PDA_RESTORE:-}" ] && [ -r "$session" ] &&
         ! tmux -L pda has-session -t shell 2>/dev/null; then
-        read -r app tabs < /var/db/pda-session
+        read -r app tabs < "$session"
         case $tabs in [2-8])
             while [ "$tabs" -gt 1 ]; do
                 set -- "$@" ';' new-window
@@ -30,6 +35,19 @@ if [ "$#" -eq 0 ]; then
             done ;;
         esac
     fi
+fi
+# Keep xterm for arbitrary -e viewers, custom options and recovery.
+if [ "${RETTYX_TERM:-native}" != xterm ] && [ "${1-}" = -title ] &&
+    [ "${2-}" = 'reTTYx Z860 Shell' ] && [ "${3-}" = -e ] &&
+    [ "${4-}" = /usr/bin/tmux ] && [ -x /usr/bin/rettyx-term ]; then
+    native() {
+        title=$2
+        shift 3
+        /usr/bin/rettyx-term "$font" "$bold" "$title" "$@"
+    }
+    native "$@"
+    rc=$?
+    [ "$rc" = 125 ] || exit "$rc"
 fi
 exec /usr/X11R7/bin/xterm -u8 -fn "$font" -fb "$bold" -geometry "$geometry+0+0" \
     -b 5 -bw 0 -sl 1000 -bg '#0b1726' -fg '#e2edf5' -cr '#6de4cc' \

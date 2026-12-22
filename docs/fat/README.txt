@@ -5,6 +5,14 @@ This FAT partition ("ZAURUS") is readable on the Zaurus, a Mac and Windows.
 GUIDE_EN.md, GUIDE.md: the user guide (keys, desktop, settings, games, updates),
 in English and in Russian. LICENSE.txt, THIRD_PARTY.md: the licences.
 
+  On public cards with netbsd.w33, keep CF inserted and leave SD out.
+  zboot tries W33 first. After the desktop opens, w33.ok confirms it.
+  First install allows one extra attempt for the resize reboot. If both
+  attempts fail, the next boot selects W21. Create W33.OFF for W21,
+  W21.OFF for the standard rescue kernel, or NOAUTO to skip autoboot.
+  To retry W33 remove both OFF files and run sh /mnt/cf/go.sh as root
+  in Sharp Linux. Use zboot.bak for the interactive prompt below.
+
   zboot, zbsdmod.o   NetBSD boot loader, started from the Sharp Linux ROM
   Documents/Install_Files/     packages for the Sharp ROM (Settings ->
                                ソフトウェアの追加/削除 -> ソフトウェアをインストール):
@@ -60,7 +68,7 @@ Booting NetBSD from the stock Sharp ROM with a terminal
    If ./zboot is refused (card mounted noexec), copy it first:
        cp /mnt/cf/zboot /mnt/cf/zbsdmod.o /tmp
        cd /tmp && insmod -f zbsdmod.o && ./zboot
-4. zboot boots hd0a:netbsd after a short timeout. At its prompt you can type
+4. The original loader (zboot.bak on W33 cards) boots hd0a:netbsd after a short timeout. At its prompt you can type
        boot hd0a:netbsd -s           single user
        boot path:/mnt/cf/netbsd      the spare kernel from this partition
 5. The first boot grows NetBSD to the whole card and switches the device

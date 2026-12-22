@@ -15,7 +15,7 @@
  * Keys: Up/Down = choose, Left/Right = change, Esc (Cancel) or Q = back.
  * Touch: the arrows above and below the date and time, - and + of the rows.
  * Folded with the screen up (tablet) it is turned upright like pda_home:
- * jog = choose, OK (Right) = up, Cancel (Left) = back.
+ * jog = choose, OK = up, Cancel = back.
  */
 
 #include <errno.h>
@@ -354,7 +354,9 @@ static void render(void) {
     /* header */
     ui_header("Settings");
     strftime(buf, sizeof(buf), "%a %d %b, %H:%M:%S %Z", &tm);
-    draw_string(ui_w - 16 - 8 * (int)strlen(buf), 15, buf, UI_MINT, 1);
+    if (portrait) strftime(buf,sizeof(buf),"%H:%M:%S",&tm);
+    draw_string(ui_w-202-8*(int)strlen(buf),15,buf,UI_MINT,1);
+    window_buttons(WIN_WIDTH);
 
 
     /* date and time: year - month - day   hour : minute */
@@ -429,20 +431,20 @@ static void show(void) {
     render();
     if (portrait)
         turn_rect(0, 0, SCREEN_W, SCREEN_H);
-    XPutImage(g_dpy, g_win, g_gc, g_ximg, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+    ui_present(g_dpy, g_win, g_gc, g_ximg, 0, 0, SCREEN_W, SCREEN_H);
     XFlush(g_dpy);
 }
 
 /* only the clock in the header: once a second */
 static void show_clock(void) {
-    int x = ui_w / 2, y = 0, w = ui_w - ui_w / 2, h = 46;
+    int x=224,y=0,w=ui_w-2*WIN_WIDTH-x,h=46;
 
     render();
     if (portrait) {
         to_window_rect(&x, &y, &w, &h);
         turn_rect(x, y, w, h);
     }
-    XPutImage(g_dpy, g_win, g_gc, g_ximg, x, y, x, y, w, h);
+    ui_present(g_dpy, g_win, g_gc, g_ximg, x, y, w, h);
     XFlush(g_dpy);
 }
 
@@ -459,6 +461,9 @@ static int check_position(void) {
 
 /* a tap: select what is under it and change it if it is an arrow or - / + */
 static int tap(int x, int y) {
+    int cmd=window_hit(x,y,WIN_WIDTH);
+    if (cmd==WIN_CLOSE) return -1;
+    if (cmd==WIN_MIN) { minimize_window(g_dpy,g_win); return 0; }
     if (y >= bar_y)
         return x < 160 ? -1 : 0;        /* BACK */
     for (int i = 0; i < N_SPIN; i++) {
@@ -569,6 +574,7 @@ int main(void) {
         }
 
         if (ev.type == Expose) {
+            read_idle(); /* Control center can change the profile while hidden. */
             show();
         } else if (ev.type == ButtonPress) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
@@ -580,13 +586,14 @@ int main(void) {
                 dirty = 1;
         } else if (ev.type == KeyPress) {
             KeySym k = XLookupKeysym(&ev.xkey, 0);
-            /* tablet: the keys beside the screen, OK is Right and Cancel Left */
+            /* Accept W33 Enter/Escape and the original Right/Left pair. */
             if (portrait && k == XK_Left)
                 k = XK_Escape;
             switch (k) {
             case XK_Up:    selected = (selected + items - 1) % items; break;
             case XK_Down:  selected = (selected + 1) % items; break;
             case XK_Left:  change(selected, -1); break;
+            case XK_Return: case XK_KP_Enter:
             case XK_Right: change(selected, 1); break;
             case XK_Escape: case XK_q: case XK_BackSpace:
                 running = 0;

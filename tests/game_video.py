@@ -48,9 +48,15 @@ with tempfile.TemporaryDirectory(dir=profile.IMAGE.parent) as work:
                 os.write(monitor, f"sendkey {key} 100\n".encode())
                 time.sleep(.6)
             run("grep '^video ' /games/.state", "^video " + mode + "$")
+        for expected in ("Classic","Performance"):
+            for key in ("1","g","q"):
+                os.write(monitor,f"sendkey {key} 100\n".encode())
+                time.sleep(2.5 if key=="1" else .6)
+            run("grep '^gamevideo ' /games/.state", "^gamevideo "+expected+" ")
         for nes in ("nes", "nes-accurate"):
             run(f"NES_NOSOUND=1 NES_DIRECTFB=force NES_EXIT_AFTER=100 ./{nes} "
-            "/games/roms/retro_zaurus.nes; echo NESRET=$?", "^NESRET=0$")
+                "/games/roms/retro_zaurus.nes; echo NESRET=$?",
+                r"^reTTYx: VGA .* FPS .*p95 [0-9]+ ms.*\n(?:.*\n)*NESRET=0$")
         run("DOOM_NOSOUND=1 DOOM_DIRECTFB=force ./doomgeneric "
             f"-iwad {profile.DOOM_WAD} -timedemo demo1 2>&1 | grep timed",
             r"timed \d+ gametics in \d+ realtics")

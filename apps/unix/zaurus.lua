@@ -19,7 +19,8 @@ function z.app(title)
     local at,limit=1,(s.h-100)//48
     while self.running do
       s.header(self.title)
-      s.button(s.w-96,0,96,46,s.ru and "Выход" or "Exit")
+      local cw=s.control_width or 96
+      s.controls()
       for i=at,math.min(#self.items,at+limit-1) do
         local a,y=self.items[i],50+(i-at)*48
         if a.fn then s.button(10,y,s.w-20,48,(i-at+1).."  "..a.text,true)
@@ -33,7 +34,8 @@ function z.app(title)
       local event,x,y=s.event()
       local choice
       if event=="tap" then
-        if y<46 and x>=s.w-96 then self:quit()
+        if y<46 and x>=s.w-cw then self:quit()
+        elseif y<46 and x>=s.w-2*cw and s.desktop then s.home()
         elseif y>=s.h-48 and x>=s.w-148 then x=x<s.w-74 and "Left" or "Right"
         elseif y>=50 and y<50+limit*48 then choice=at+(y-50)//48 end
       elseif event=="key" then

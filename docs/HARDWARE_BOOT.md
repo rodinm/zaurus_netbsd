@@ -73,7 +73,11 @@ removes the old line from `qpe.sh`; uninstalling the package removes `S07netbsd`
    cp /mnt/cf/zboot /mnt/cf/zbsdmod.o /tmp
    cd /tmp && insmod -f zbsdmod.o && ./zboot
    ```
-4. `zboot` loads `hd0a:netbsd` after a few seconds. At its prompt you can also type:
+4. On [W33 cards](RELEASE-W33.md), the wrapper tries `netbsd.w33` on FAT.
+   A fresh card allows one extra attempt for the resize reboot. On subsequent
+   failures it falls back to W21. To use the original interactive loader,
+   copy `zboot.bak` to /tmp, make it executable and run it with zbsdmod loaded.
+   The original `zboot` loads `hd0a:netbsd` after a few seconds. At its prompt you can also type:
    - `boot hd0a:netbsd -s` — single-user mode (for diagnostics);
    - `boot path:/mnt/cf/netbsd` — fallback kernel from the FAT partition.
 5. **First boot** grows the NetBSD partition to the full card and powers off (rebooting

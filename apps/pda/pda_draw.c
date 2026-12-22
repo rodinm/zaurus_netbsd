@@ -93,16 +93,16 @@ static void present(int x, int y, int w, int h) {
         to_window_rect(&x, &y, &w, &h);
         turn_rect(x, y, w, h);
     }
-    XPutImage(display, win, gc, image, x, y, x, y, w, h);
+    ui_present(display, win, gc, image, x, y, w, h);
     XFlush(display);
 }
 
 static void controls(void) {
     const char *labels[]={"","","","",thick?TR("Wide","Толст"):TR("Fine","Тонк"),
         TR("Erase","Ласт"),TR("Undo","Назад"),TR("Clear","Чист"),"BMP",TR("Exit","Выход")};
-    int w = ui_w / 10;
+    int w = (ui_w-96)/9;
     fill_rect(0, 0, ui_w, TOP, UI_BG);
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 9; i++) {
         if (i < 4) {
             fill_rect(i*w+7, 8, w-14, 32, ink[i+1]);
             draw_rect(i*w+5, 6, w-10, 36, 2, color == i+1 ? UI_MINT : UI_BORDER);
@@ -110,6 +110,7 @@ static void controls(void) {
             ui_button(i*w, 0, w, TOP, labels[i], (i == 5 && !color) || (i == 4 && thick));
         }
     }
+    window_buttons(48);
     ui_footer(ui_h - BOTTOM);
     char number[24];
     snprintf(number,sizeof(number),"%d/%d%s",current,last,dirty?"*":"");
@@ -143,6 +144,7 @@ static void thumbnails(void) {
     sqlite3_stmt *q;
     fill_rect(0,0,ui_w,ui_h,UI_BG);
     ui_header(TR("Pen  /  Pages","Перо  /  Листы"));
+    window_buttons(48);
     int w=ui_w/3,h=(ui_h-100)/2;
     if (sqlite3_prepare_v2(db,"SELECT num,preview FROM pages WHERE width=? AND num BETWEEN ? AND ?",
                            -1,&q,NULL)!=SQLITE_OK) return;
@@ -271,12 +273,42 @@ int main(void) {
                  ButtonReleaseMask|Button1MotionMask);
     XMapRaised(display, win);
     XSetInputFocus(display, win, RevertToParent, CurrentTime);
+    int asking=0;
     int down = 0, px = 0, py = 0;
     for (;;) {
         XEvent e;
         XNextEvent(display, &e);
+        if (asking) {
+            if (e.type==Expose) { repaint(); save_dialog(); present(0,0,ui_w,ui_h); }
+            int choice=save_choice(&e);
+            if (choice==SAVE_WAIT) continue;
+            if (choice==SAVE_DISCARD || (choice==SAVE_WRITE && commit())) break;
+            if (choice==SAVE_WRITE) strcpy(note,TR("Write failed. Check CF space","Ошибка записи на CF"));
+            asking=0;
+            repaint();
+            continue;
+        }
+        if (close_requested(display,win,&e)) {
+            if (!dirty) break;
+            down=overview=0;
+            asking=1;
+            save_dialog();
+            present(0,0,ui_w,ui_h);
+            continue;
+        }
         int action = -1;
         if (e.type==Expose) { if (overview) thumbnails(); else repaint(); continue; }
+        if (e.type==ButtonPress) {
+            int x=e.xbutton.x,y=e.xbutton.y;
+            if (portrait) to_portrait(x,y,&x,&y);
+            int cmd=window_hit(x,y,48);
+            if (cmd==WIN_MIN) { down=0; minimize_window(display,win); continue; }
+            if (cmd==WIN_CLOSE) {
+                if (commit()) break;
+                strcpy(note,TR("Write failed. Check CF space","Ошибка записи на CF"));
+                overview=down=0; repaint(); continue;
+            }
+        }
         if (overview) {
             int n=0;
             if (e.type==ButtonPress) {
@@ -325,7 +357,8 @@ int main(void) {
             } else if (y < TOP) {
                 down = 0;
                 if (e.type != ButtonPress) continue;
-                action = x/(ui_w/10);
+                action = x/((ui_w-96)/9);
+                if (action>=9) continue;
             } else {
                 if (e.type == ButtonPress) {
 

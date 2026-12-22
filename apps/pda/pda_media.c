@@ -24,7 +24,7 @@ static pid_t pid;
 static Playback state;
 static sqlite3 *db;
 static Display *d;
-static Window win,home;
+static Window win;
 static Photo photo,cover;
 static char song[160],artist[160];
 static const char *notice;
@@ -261,8 +261,7 @@ static void render(void) {
         fill_rect(0,0,96,72,UI_BG);
     }
     ui_header(TR("Media","Медиа"));
-    ui_button(ui_w-182,0,92,46,TR("Home","Домой"),0);
-    ui_button(ui_w-90,0,90,46,TR("Exit","Выход"),0);
+    window_buttons(WIN_WIDTH);
     const char *tabs[]={TR("Music","Музыка"),TR("Playlist","Плейлист"),TR("Photos","Фото"),TR("Video","Видео")};
     for (int i=0;i<4;i++) ui_button(i*ui_w/4,48,ui_w/4,46,tabs[i],mode==i);
     if (!count) draw_string(14,128,mode==QUEUE?TR("Use + in Music","Нажмите + в Музыке"):
@@ -322,12 +321,6 @@ static void command(int n) {
     if (n==2) open_item();
     if (n==3 && playing>=0) write(channel," ",1);
     if (n==4) stop_audio(0);
-    if (n==5 && home) {
-        XEvent e={0};
-        e.xclient.type=ClientMessage; e.xclient.window=home;
-        e.xclient.message_type=XInternAtom(d,"PDA_HOME",False); e.xclient.format=32;
-        XSendEvent(d,home,False,NoEventMask,&e);
-    }
     if (n==6) quitting=1;
     if (n==7 && count && mode<=QUEUE) {
         int i=order[sel]; items[i].star^=1; persist(i,0);
@@ -367,10 +360,14 @@ static void input(XEvent *e) {
     if (e->type!=ButtonPress) return;
     int x=e->xbutton.x,y=e->xbutton.y;
     if (portrait) to_portrait(x,y,&x,&y);
+    if (!viewer || !movie || paused) {
+        int cmd=window_hit(x,y,viewer?48:WIN_WIDTH);
+        if (cmd==WIN_CLOSE) { quitting=1; return; }
+        if (cmd==WIN_MIN) { minimize_window(d,win); return; }
+    }
     if (viewer && movie) { command(y>=ui_h-48?4:3); return; }
     if (y>=ui_h-48) command(x*5/ui_w);
     else if (viewer && zoom>1) { dx=ui_w/2-x; dy=(ui_h-48)/2-y; }
-    else if (y<46 && x>=ui_w-182) command(x>=ui_w-90?6:5);
     else if (y>=48 && y<94) command(10+x*4/ui_w);
     else if (y>=98) {
         int v=mode==PHOTOS?6:rows();
@@ -379,9 +376,8 @@ static void input(XEvent *e) {
         if (row<v && i<count) { sel=i; command(mode<=QUEUE && x>=ui_w-72?7:2); }
     }
 }
-int main(int argc,char **argv) {
+int main(void) {
     umask(077); signal(SIGPIPE,SIG_IGN);
-    if (argc>1) home=strtoul(argv[1],NULL,10);
     if (sqlite3_open("/var/db/pda-media.sqlite",&db)!=SQLITE_OK ||
         sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS tracks(path TEXT PRIMARY KEY,star INT,at INTEGER DEFAULT 0,sec INT DEFAULT 0)",NULL,NULL,NULL)!=SQLITE_OK) return 1;
     const char *dirs[]={"/exchange/music","/sd/music","/games/music","/sd/Photos","/exchange/Photos","/exchange/Sketches","/sd/Sketches","/sd/Video","/exchange/Video"};
@@ -412,8 +408,9 @@ int main(int argc,char **argv) {
         if (slide && !hidden && time(NULL)>=deadline) command(1);
         if (!hidden) {
             render();
+            if (viewer && (!movie || paused)) window_buttons(48);
             if (portrait) turn_rect(0,0,SCREEN_W,SCREEN_H);
-            XPutImage(d,win,DefaultGC(d,screen),img,0,0,0,0,SCREEN_W,SCREEN_H);
+            ui_present(d,win,DefaultGC(d,screen),img, 0, 0,SCREEN_W,SCREEN_H);
         }
         XFlush(d);
         if (!XPending(d) && !(movie && !paused && !hidden)) {

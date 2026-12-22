@@ -260,8 +260,7 @@ static void map_draw(void) {
     char buf[128];
     snprintf(buf,sizeof(buf),"Z%d  %s",z,name(active));
     label(12,14,ui_w-210,buf,UI_MINT);
-    ui_button(ui_w-196,0,98,46,TR("Home","Домой"),0);
-    ui_button(ui_w-98,0,98,46,TR("Exit","Выход"),0);
+    window_buttons(WIN_WIDTH);
     double lat=atan(sinh(M_PI*(1-2.0*cy/world())))*180/M_PI;
     snprintf(buf,sizeof(buf),"%.5f, %.5f   %s",lat,360.0*cx/world()-180,nt?name(route_id):"");
     ui_footer(ui_h-72);
@@ -283,7 +282,8 @@ static int count(void) {
 static void menu_draw(void) {
     fill_rect(0,0,ui_w,ui_h,UI_BG);
     ui_header(menu==1?TR("Maps + GPX","Карты + GPX"):TR("Saved points","Мои точки"));
-    ui_button(ui_w-88,0,88,46,TR("Back","Назад"),0);
+    ui_button(ui_w-184,0,88,46,TR("Back","Назад"),0);
+    window_buttons(48);
     int start=selected/rows()*rows();
     if (!count()) draw_string(12,92,TR("No pins yet","Нет точек"),UI_MUTED,1);
     sqlite3_stmt *s=NULL;
@@ -377,6 +377,7 @@ int main(int argc,char **argv) {
         screen_show();
         XEvent e;
         XNextEvent(display,&e);
+        if (close_requested(display,window,&e)) break;
         while (e.type==MotionNotify && XPending(display)) {
             XEvent next;
             XPeekEvent(display,&next);
@@ -416,6 +417,9 @@ int main(int argc,char **argv) {
         if (portrait) to_portrait(x,y,&x,&y);
         if (e.type==ButtonPress) {
             down=0;
+            int cmd=window_hit(x,y,menu?48:WIN_WIDTH);
+            if (cmd==WIN_MIN) { save_view(); screen_home(); continue; }
+            if (cmd==WIN_CLOSE) break;
             if (menu) {
                 if (y<48) menu=0;
                 else if (y>=ui_h-48) {
@@ -426,10 +430,8 @@ int main(int argc,char **argv) {
                     int i=selected/rows()*rows()+(y-52)/44;
                     if (i<count()) { selected=i; choose(); }
                 }
-            } else if (y<46) {
-                if (x>=ui_w-98) quit=1;
-                else if (x>=ui_w-196) { save_view(); screen_home(); }
-            } else if (y>=ui_h-48) action(x*6/ui_w);
+            } else if (y<46) continue;
+            else if (y>=ui_h-48) action(x*6/ui_w);
             else { down=1; px=x; py=y; ox=cx; oy=cy; }
         } else if (down) {
             move_to(ox+px-x,oy+py-y);

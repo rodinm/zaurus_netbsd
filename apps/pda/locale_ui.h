@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xatom.h>
+#include <string.h>
 
 #define DESKTOP_PREFS "/var/db/pda-desktop"
 static int russian, paper;
@@ -24,9 +26,20 @@ static inline void ui_preferences(void) {
     fclose(f);
 }
 
-/* Rasterise the installed Unicode X font once. No font requests per frame. */
+/* Share the 1536-byte pda7 Cyrillic atlas for the lifetime of this X server. */
 static uint8_t cyr[96][16];
 static inline void ui_font(Display *d) {
+    Atom cache = XInternAtom(d, "_RETTYX_PDA7_CYR_8X16_V1", False), type;
+    unsigned long count, left;
+    unsigned char *data = NULL;
+    int format;
+    if (XGetWindowProperty(d, DefaultRootWindow(d), cache, 0, sizeof(cyr)/4,
+            False, XA_STRING, &type, &format, &count, &left, &data) == Success && data) {
+        int valid = type == XA_STRING && format == 8 && count == sizeof(cyr) && !left;
+        if (valid) memcpy(cyr, data, sizeof(cyr));
+        XFree(data);
+        if (valid) return;
+    }
     XFontStruct *font = XLoadQueryFont(d, "pda7");
     if (!font) return;
     Pixmap pm = XCreatePixmap(d, DefaultRootWindow(d), 96*8, 16, 1);
@@ -45,6 +58,8 @@ static inline void ui_font(Display *d) {
             for (int x = 0; x < 96*8; x++)
                 if (XGetPixel(im, x, y)) cyr[x/8][y] |= 128 >> (x%8);
         XDestroyImage(im);
+        XChangeProperty(d, DefaultRootWindow(d), cache, XA_STRING, 8,
+            PropModeReplace, &cyr[0][0], sizeof(cyr));
     }
     XFreeGC(d, gc);
     XFreePixmap(d, pm);

@@ -1,0 +1,21 @@
+--- wm8731_zaudio.c
++++ str_wm8731.c
+@@ -285,0 +286,11 @@
++#ifdef STR_BOXER
++	/* Full power down only for STR. Normal stream close stays in standby. */
++	extern int str_deep_profile;
++	if (str_deep_profile == 2 && iic_acquire_bus(sc->sc_i2c, 0) == 0) {
++		int e = wm8731_write(sc, WM8731_PD_REG, WM8731_POWEROFF |
++		    WM8731_CLKOUTPD | WM8731_OSCPD | WM8731_OUTPD | WM8731_DACPD |
++		    WM8731_ADCPD | WM8731_MICPD | WM8731_LINEINPD);
++		iic_release_bus(sc->sc_i2c, 0);
++		if (e) aprint_error_dev(dv, "STR codec power down failed\n");
++	}
++#endif
+@@ -294,0 +306,4 @@
++	/* STR restores CKEN as it was before sleep. When no stream was
++	 * open, I2S was gated and its registers still need reprogramming.
++	 * Take a temporary clock reference, preserving any existing one. */
++	pxa2x0_i2s_open(&sc->sc_i2s);
+@@ -296,0 +312 @@
++	pxa2x0_i2s_close(&sc->sc_i2s);

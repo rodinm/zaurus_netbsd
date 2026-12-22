@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "display_power.h"
 #include "personal.h"
+#include "document.h"
 #include "vcard.h"
 
 enum { QUIT=1, HOME, NEW, FIND, PREV, NEXT, SAVE, DELETE_ITEM, CANCEL,
@@ -15,11 +16,12 @@ enum { QUIT=1, HOME, NEW, FIND, PREV, NEXT, SAVE, DELETE_ITEM, CANCEL,
 typedef struct { int x,y,w,h,id; } Hit;
 static Hit hits[100];
 static int nh,kind,editing,field,confirm,offset,rows,count,ru,shift;
-static Entry draft,list[9];
+static Entry draft,original,list[9];
 static char query[1024],buf[256];
 static const char *error;
 static Display *d;
-static Window win,home;
+static Window win;
+static int ask_close;
 
 static void button(int x,int y,int w,int h,int id,const char *label,int on) {
     hits[nh++]=(Hit){x,y,w,h,id};
@@ -302,14 +304,7 @@ static void clocks(int draw) {
 static void action(int id) {
     error=NULL;
     if (id!=DELETE_ITEM) confirm=0;
-    if (id==HOME && home) {
-        XEvent e={0};
-        e.xclient.type=ClientMessage;
-        e.xclient.window=home;
-        e.xclient.message_type=XInternAtom(d,"PDA_HOME",False);
-        e.xclient.format=32;
-        XSendEvent(d,home,False,NoEventMask,&e);
-    } else if (id==QUIT) {
+    if (id==QUIT) {
         if (editing) editing=0;
         else { sqlite3_close(db); XCloseDisplay(d); exit(0); }
     } else if (kind==CALCULATOR) {
@@ -376,14 +371,14 @@ static void action(int id) {
             memset(&draft,0,sizeof(draft));
             draft.kind=kind;
             if (kind==EVENT || kind==COST) strcpy(draft.text[DAY],day);
-            editing=1; field=0;
+            original=draft; editing=1; field=0;
         }
         if (id==FIND && kind!=EVENT && kind!=COST) editing=2;
         if (id==CLEAR) { query[0]=0; offset=0; }
         if (id==PREV && offset>0) offset=offset>rows?offset-rows:0;
         if (id==NEXT && count>rows) offset+=rows;
         if (id>=ROW && id<ROW+rows && id-ROW<count && list[id-ROW].kind==kind) {
-            draft=list[id-ROW]; editing=1; field=0;
+            draft=list[id-ROW]; original=draft; editing=1; field=0;
         }
         if (id>=MARK && id<MARK+rows && id-MARK<count && list[id-MARK].kind==kind)
             if (!toggle(list+id-MARK)) error=TR("Write failed","Ошибка записи");
@@ -423,11 +418,32 @@ static void keypress(XKeyEvent *e) {
     else if (k>=XK_1 && k<=XK_8) action(ROW+k-XK_1);
 }
 
+static void open_note(const char *id) {
+    if (kind!=NOTE || !id || editing || confirm) return;
+    sqlite3_stmt *q;
+    if (sqlite3_prepare_v2(db,"SELECT name,info,category,marked,id FROM items WHERE kind=0 AND id=?",-1,&q,NULL)!=SQLITE_OK) return;
+    sqlite3_bind_text(q,1,id,-1,SQLITE_TRANSIENT);
+    if (sqlite3_step(q)==SQLITE_ROW) {
+        draft=(Entry){.id=sqlite3_column_int(q,4),.kind=NOTE,.marked=sqlite3_column_int(q,3)};
+        for (int j=0;j<3;j++) snprintf(draft.text[j],sizeof(draft.text[j]),"%s",sqlite3_column_text(q,j));
+        original=draft; editing=1; field=0;
+    }
+    sqlite3_finalize(q);
+}
+
+static void request_close(void) {
+    if (editing==1) {
+        for (int i=0;i<FIELDS;i++)
+            if (strcmp(draft.text[i],original.text[i])) { ask_close=1; return; }
+    }
+    editing=0;
+    action(QUIT);
+}
+
 int main(int argc,char **argv) {
     const char *titles[][2]={{"Notes","Заметки"},{"Calendar","Календарь"},{"Tasks","Задачи"},
         {"Contacts","Контакты"},{"Calculator","Калькулятор"},{"Clock","Часы"},{"Expenses","Расходы"}};
     kind=argc>1?atoi(argv[1]):0;
-    home=argc>2?strtoul(argv[2],NULL,10):0;
     umask(077);
     if (kind<0 || kind>COST) return 1;
     if (kind!=CALCULATOR && kind!=WATCH && !storage("/var/db/pda-personal.sqlite")) return 1;
@@ -458,14 +474,14 @@ int main(int argc,char **argv) {
     XSetInputFocus(d,win,RevertToParent,CurrentTime);
     struct display_power power={0};
     if (kind==WATCH) watch_display_power(d,&power);
+    open_note(getenv("PDA_DOCUMENT"));
     int hidden=0;
     for (;;) {
         nh=0;
         if (!hidden && !power.dark) {
             fill_rect(0,0,ui_w,ui_h,UI_BG);
             ui_header(titles[kind][russian]);
-            if (home) button(ui_w-174,0,88,46,HOME,TR("Home","Домой"),0);
-            button(ui_w-86,0,82,46,QUIT,editing?TR("Cancel","Отмена"):TR("Close","Закрыть"),0);
+            window_buttons(WIN_WIDTH);
             if (kind==CALCULATOR) calculator();
             else if (kind==WATCH) clocks(1);
             else if (editing) editor();
@@ -474,8 +490,9 @@ int main(int argc,char **argv) {
                 fill_rect(0,48,ui_w,40,UI_ACCENT);
                 draw_string(12,60,error,UI_BG,1);
             }
+            if (ask_close) save_dialog();
             if (portrait) turn_rect(0,0,SCREEN_W,SCREEN_H);
-            XPutImage(d,win,DefaultGC(d,screen),image,0,0,0,0,SCREEN_W,SCREEN_H);
+            ui_present(d,win,DefaultGC(d,screen),image, 0, 0,SCREEN_W,SCREEN_H);
         } else if (kind==WATCH && (alarm_on || (timer && running))) clocks(0);
         XFlush(d);
         if (kind==WATCH && !XPending(d) && ((!hidden && !power.dark) || alarm_on || (timer && running))) {
@@ -487,12 +504,27 @@ int main(int argc,char **argv) {
         }
         XEvent e;
         XNextEvent(d,&e);
+        char request[DOC_LEN];
+        if (receive_document(d,win,&e,request)) { open_note(request); continue; }
         if (kind==WATCH && display_changed(d,&power,&e)) continue;
         if (e.type==VisibilityNotify) hidden=e.xvisibility.state==VisibilityFullyObscured;
+        if (ask_close) {
+            int choice=save_choice(&e);
+            if (choice==SAVE_WAIT) continue;
+            ask_close=0;
+            if (choice==SAVE_WRITE) action(SAVE);
+            if (choice==SAVE_DISCARD) editing=0;
+            if (!editing) action(QUIT);
+            continue;
+        }
+        if (close_requested(d,win,&e)) { request_close(); continue; }
         if (e.type==KeyPress) keypress(&e.xkey);
         if (e.type==ButtonPress) {
             int x=e.xbutton.x,y=e.xbutton.y;
             if (portrait) to_portrait(x,y,&x,&y);
+            int cmd=window_hit(x,y,WIN_WIDTH);
+            if (cmd==WIN_MIN) { minimize_window(d,win); continue; }
+            if (cmd==WIN_CLOSE) { request_close(); continue; }
             for (int i=0;i<nh;i++) {
                 Hit h=hits[i];
                 if (x>=h.x && y>=h.y && x<h.x+h.w && y<h.y+h.h) { action(h.id); break; }

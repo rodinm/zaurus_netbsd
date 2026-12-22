@@ -4,14 +4,31 @@ set -eu
 umask 077
 dir=/tmp/pda-state
 file=/var/db/pda-session
+if [ "${1-}" = sleep ]; then
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -f %u:%Lp "$dir")" = 0:700 ] || exit 1
+    read -r ids < "$dir/live" || exit 1
+    [ -n "$ids" ] || exit 0
+    set -f
+    set -- sleep $ids
+fi
 case ${1-} in
     clear) rm -f "$file"; exit ;;
     show) cat "$file"; exit ;;
-    save) ;;
+    workspace|sleep)
+        kind=$1
+        shift
+        [ "$#" -ge 1 ] && [ "$#" -le 6 ] || exit 2
+        for id do
+            case $id in [0-4]|[7-9]|1[0-7]) ;; *) exit 2 ;; esac
+        done
+        file=/var/db/pda-workspace
+        if [ "$kind" = sleep ]; then file=/var/db/pda-after-sleep; fi
+        ;;
+    save) set -- ;;
     *) echo 'Usage: pda-session save|show|clear' >&2; exit 2 ;;
 esac
 [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -f %u:%Lp "$dir")" = 0:700 ] || exit 1
-read -r app < "$dir/app" || exit 1
+if [ "$#" -gt 0 ]; then app=2; else read -r app < "$dir/app" || exit 1; fi
 case "$app" in [0-4]) ;; *) exit 1 ;; esac
 tabs=1
 if [ "$app" = 2 ]; then
@@ -20,8 +37,15 @@ if [ "$app" = 2 ]; then
     [ "$tabs" -le 8 ] || tabs=8
 fi
 folder=/games
-if [ "$app" = 1 ] && [ -f "$dir/folder" ]; then
+if { [ "$app" = 1 ] || [ "$#" -gt 0 ]; } && [ -f "$dir/folder" ]; then
     IFS= read -r folder < "$dir/folder" || folder=/games
 fi
 printf '%s %s\n%s\n' "$app" "$tabs" "$folder" > "$file.new"
+if [ "$#" -gt 0 ]; then printf '%s\n' "$*" >> "$file.new"; fi
+if [ "$file" = /var/db/pda-after-sleep ]; then
+    if [ -s "$dir/book" ]; then cat "$dir/book" >> "$file.new"; fi
+fi
 mv -f "$file.new" "$file"
+if [ "$file" = /var/db/pda-after-sleep ]; then
+    : > /var/db/pda-resume-once
+fi

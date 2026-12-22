@@ -2,8 +2,6 @@
 #include "note_schema.h"
 static int ru_input,hit=-1,first_line=-1,last_line=-1;
 static char credit[336];
-static Window home;
-static Display *display;
 static int fold(const char **p) {
     unsigned char a=*(*p)++;
     if (a<128) return a>='A' && a<='Z'?a+32:a;
@@ -76,11 +74,4 @@ static int quote(void) {
     }
     sqlite3_finalize(q); sqlite3_close(notes);
     return ok;
-}
-static void go_home(void) {
-    if (!home) return;
-    XEvent e={0};
-    e.xclient.type=ClientMessage; e.xclient.window=home;
-    e.xclient.message_type=XInternAtom(display,"PDA_HOME",False); e.xclient.format=32;
-    XSendEvent(display,home,False,NoEventMask,&e);
 }

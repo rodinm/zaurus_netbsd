@@ -8,6 +8,8 @@
 # 02_create_image.sh) and into build/sysroot (headers and libraries for building games).
 # Usage: ./scripts/04_build_libs.sh [sdl12|sdl2 ...]   (default: all)
 set -euo pipefail
+# The macOS default stack can crash cross-cc1 on SDL_audiocvt.c.
+if [[ $(uname -s) == Darwin ]]; then ulimit -S -s "$(ulimit -H -s)"; fi
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

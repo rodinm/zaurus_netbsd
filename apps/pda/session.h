@@ -5,6 +5,19 @@
 #include <unistd.h>
 
 #define SESSION_DIR "/tmp/pda-state"
+#define SLEEP_SESSION "/var/db/pda-after-sleep"
+#define SLEEP_PENDING "/var/db/pda-resume-once"
+#define SLEEP_LIMIT "/var/db/pda-sleep-minutes"
+#define DAILY_LIMIT "/var/db/pda-w33-minutes"
+static inline int sleep_minutes(int version) {
+    FILE *f=fopen(version==33 ? DAILY_LIMIT : SLEEP_LIMIT,"r");
+    if (!f) return version==33 ? 0 : 30;
+    int minutes=-1;
+    if (fscanf(f,"%d",&minutes)!=1) minutes=-1;
+    fclose(f);
+    return minutes==15 || minutes==30 || minutes==60 || minutes==120 ? minutes : 0;
+}
+
 #define SAVED_SESSION "/var/db/pda-session"
 
 /* The live state is on tmpfs. Never follow a pre-existing directory symlink. */

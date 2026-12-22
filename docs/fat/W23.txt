@@ -1,0 +1,22 @@
+reTTYx Z860 / W23.1 / CF Power Lab
+
+Boot with the lid open and AC disconnected. Leave the keyboard alone.
+Wait for the result and shutdown. A key cancels during the countdown.
+Power wakes early and stops the series. If stopped, use Q and shut down.
+Do not remove the card until fully shut down.
+
+w23.plan is one line: one of the names below.
+quick: Deep, VRAM, PLL, panel, combined panel + PLL + PXA
+day: quick plus 20 stress cycles (about ten minutes total)
+full: day plus 20 minutes each in combined and Deep
+night: day plus up to 8 hours in combined
+sweep: quick plus Remote, Keys and Both (320 s asleep)
+matrix: Deep, Remote, Keys, Both in both orders (4970 s asleep)
+survey: quick plus matrix with shared Deep checks (5200 s asleep)
+Allow extra time for boot, checks and shutdown. No wired remote.
+Logs: logs/w23.log. ADC readings are not current measurements.
+
+After a hang, one cold restart can skip the interrupted stage and its
+dependents. On completion or the next restart the loader selects W21.
+W21.OFF selects the original NetBSD loader. Never repeat a test if
+the display flickers or shows corruption.

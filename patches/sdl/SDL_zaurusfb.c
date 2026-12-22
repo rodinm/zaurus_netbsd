@@ -214,6 +214,8 @@ write_rect(int rx, int ry, int rw, int rh, int all)
 #ifdef ZAURUS_W100_SDL
 	if (z.state < 0 || (accel.enabled && w100_present(rx,ry,rw,rh,all)))
 		return;
+	if (!all && accel.enabled) w100_scroll(rx,ry,rw,rh);
+	if (z.state < 0) return;
 #endif
 	w0 = rx / 2;
 	w1 = (rx + rw - 1) / 2;
@@ -271,6 +273,7 @@ SDL_ZaurusFB_Usable(void)
 	if (z.fullscreen && !z.force && z.w <= WB_PITCH && z.h <= WB_LINES &&
 	    gv_present((const uint16_t *)z.pixels, z.w, z.h, z.pitch / 2, 0)) {
 		z.full = 1;
+		gv_frame("VGA");
 		z.updates++;
 		return 1;
 	}
@@ -281,6 +284,7 @@ SDL_ZaurusFB_Usable(void)
 		if (z.state < 0)
 			return 0;
 	}
+	gv_frame(accel.enabled ? "VGA 2D" : "VGA");
 	z.updates++;
 	return 1;
 }

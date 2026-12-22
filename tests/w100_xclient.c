@@ -1,6 +1,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <stdio.h>
+#include "../apps/pda/x11_present.h"
 #include <string.h>
 static unsigned short ref[160][240];
 int main(void) {
@@ -39,6 +40,24 @@ int main(void) {
             fprintf(stderr,"Mismatch %d,%d %lx vs %x\n",x,y,XGetPixel(im,x,y),ref[y][x]);
             return 1;
         }
+    XDestroyImage(im);
+    setenv("RETTYX_EXA","1",1);
+    XSetFunction(d,gc,GXcopy);
+    im=XCreateImage(d,DefaultVisual(d,DefaultScreen(d)),16,ZPixmap,0,
+        (char *)ref,240,160,16,480);
+    if (!im) return 4;
+    for (int y=0;y<160;y++) for(int x=0;x<240;x++)
+        ref[y][x]=(x<64 || x>=128) && y>=32 ? 0xabcd : x+y*240;
+    ref[47][63]=0;
+    unsigned fills=ui_present(d,w,gc,im,0,0,240,160);
+    if (!fills) return 5;
+    for (int y=11;y<72;y++) for(int x=6;x<199;x++) ref[y][x]=0x4554;
+    ui_present(d,w,gc,im,6,11,193,61);
+    im->data=NULL; XDestroyImage(im);
+    im=XGetImage(d,w,0,0,240,160,AllPlanes,ZPixmap);
+    if (!im) return 6;
+    for (int y=0;y<160;y++) for(int x=0;x<240;x++)
+        if (XGetPixel(im,x,y)!=ref[y][x]) return 7;
     XDestroyImage(im); XCloseDisplay(d);
     puts("PIXELS_OK");
     return 0;

@@ -14,7 +14,7 @@ NetBSD partition. How to prepare the card and start NetBSD from the Sharp firmwa
   goes dark first, and a few seconds later the device is off.
 - **Turning it on again**: the power button. The Sharp firmware starts first, then
   NetBSD (by itself with `netbsd-autoboot`, otherwise from the icon).
-- **A short press** of the power button turns the screen off and on.
+- **On W33**, leave SD out and use battery power for sleep. Press Power briefly to suspend. Open the lid and press Power to resume. The standard rescue kernel only blanks the screen.
 - **When idle**, the screen dims, then goes dark, then the system powers off. The times
   are set in Settings. 30 s before powering off a warning appears: touch the screen or
   press a key to cancel. While music plays (`pda_player`) the system stays on.
@@ -24,6 +24,9 @@ NetBSD partition. How to prepare the card and start NetBSD from the Sharp firmwa
 ## Keys
 | Keys | What they do |
 |---|---|
+| Side jog | volume with keyboard open, Up/Down in tablet mode |
+| Fn + side jog | brightness |
+| Side OK / Cancel | Enter / Esc |
 | Fn+1 / Fn+2 | volume − / + (everywhere, games too) |
 | Fn+3 / Fn+4 | brightness − / + |
 | power button | short press — screen, 1 s — power off |
@@ -32,12 +35,68 @@ NetBSD partition. How to prepare the card and start NetBSD from the Sharp firmwa
 
 **Desktop**: 1–6 open the cards, arrows select, Enter opens. Or just touch a card.
 
-## Desktop 2.0 and Personal
+## Desktop 3.2
+
+- Press **S**, **/** or tap the magnifier on the desktop. The empty search shows up to six recent documents and your apps. Type an app, file, book or game name, or search note text. **Tab** switches input language. Use arrows and **Enter** to open a result and **Ctrl+Q** to close search. Games open in the catalog for confirmation.
+- Search scans Books and Documents on CF, SD and in /root when opened. It holds up to 1024 entries including up to 256 recent notes.
+- Select one of the first four Home cards and press **E** to replace it. Apps already on Home swap places. Hold an app card for just over half a second and release for its menu.
+- Press the physical **Home** key to minimize an app to the desktop.
+  Press Home again for Running and select a window to resume it.
+  You can minimize the game catalog. Exit a running game before switching.
+- The top right controls **−** and **×** minimize and close the window.
+  Pause full-screen video to reveal them.
+  In Terminal, **×** closes the current tab.
+- In Running, tap **×** on a card or select it and press **X**.
+  Press **Y** to confirm or **N** to cancel. Personal, Pen and Pocket Unix
+  return to the editor if there are pending edits. **S** saves and closes,
+  **D** discards and **N** or Esc resumes editing. A failed save keeps the
+  window open. Pocket Unix saves all modified tabs and creates a .bin copy
+  for HEX changes. Save manually in games and programs inside Terminal.
+  Closing Terminal can leave tmux running. Type `exit` to end a shell in a tab.
+- **Ctrl+Tab** shows open apps with previews captured when switching. Games and direct video retain icons.
+- The desktop reports SD mount changes, SD transfer completion, power changes and low battery. After **Power → Shut down**, wait for power off before removing the CF card.
+- A new terminal session displays the reTTYx Z860 greeting and tab shortcuts.
+
+## Control center
+
+Press **C** on the desktop or tap the reTTYx Z860 logo. Use Tab, 1–5 or the
+stylus to switch panels. Q returns to the desktop.
+
+1. **Control**. Up/down selects volume, brightness, battery profile or
+   wallpaper. Left/right changes the value. Normal, Eco and Max affect
+   display timers on battery. Configure sleep timers in Settings.
+2. **Monitor**. CPU usage appears after two samples. RAM includes cache.
+   CF shows free space on the root filesystem. Use left/right to page
+   through processes by resident size. Shared pages can appear in several rows.
+3. **Session Manager**. Enter resumes an app. X requests closure, Y confirms and N
+   cancels. Save first. Terminating a process group can lose unsaved work.
+   A detached tmux server can retain the session. Tap Running twice to
+   reach this list. System processes are read-only.
+   Press **S** to replace the saved list with the current apps. **R** shows
+   the saved set and **L** shows live windows. Select an app and press **Enter**
+   to reopen it or switch to its existing window. Files remembers its last
+   folder. Terminal remembers up to eight tabs. Commands, unsaved edits, RAM
+   and Power Lab runs are excluded. Shutdown saves the last app separately.
+4. **About**. Desktop version, NetBSD kernel, processor, display and sleep
+   count when supported.
+5. **Power Center**. Tap the battery or press **C**, then **5**. Left/right
+   sets the battery profile. Timers show effective delays in seconds (0 disables
+   a timer). Supported kernels report sleep cycles, last duration and wake source.
+   The plot shows up to 60 APM charge estimates on one power source.
+   **Enter** opens Settings and **B** opens Power Lab.
+
+The CF mark highlights wd0 activity over the last desktop sampling interval
+(about two seconds). Always shut down before removing the card.
+
+## Personal and switching apps
+
+Tap the date for Calendar, the battery for Power Center or the time for
+Clock. Portrait mode hides the date. Running (Apps in portrait) shows the
+number of open apps. Tap a card with a mint underline to resume its window.
 
 Tab cycles pages, P opens Personal, Q returns home. F or the plus on a card
-toggles a favourite. Tools 3 changes launcher and Personal language, Tools 4
-toggles the theme. Reopen existing windows to pick up changes. Ctrl+Tab or
-Home in Personal shows up to six running apps. Exit games first. Save drafts
+pins or unpins a card in Favorites. A star marks pinned apps. Tools 3 changes launcher and Personal language, Tools 4
+toggles the theme. Reopen existing windows to pick up changes. Ctrl+Tab shows up to six running apps. Exit games first. Save drafts
 before powering off.
 
 Personal 1–6 open Notes, Calendar, Tasks, Contacts, Calculator and Clock.
@@ -60,14 +119,20 @@ Anyone with the card can read the backup.
 
 ## Desktop
 1. **GAMES** — the game catalog (below).
-2. **Files** — keys 1–6 open Games, ROMs, Saves, Exchange, SD and Home.
+2. **Files** — keys 1–6 open Games, ROMs, Saves, Exchange, SD and /root.
+   Tap **−** at the top right to keep the current folder and selection.
+   Open Files again to resume. **Cancel** or **×** closes the window.
    Use the arrows to select, Enter to open a folder or view a file, Left to go
    up and Q to leave. With the stylus select a row and tap Open. S sorts by
    name or size, H toggles hidden files and R refreshes. The list shows up to
    1024 entries. **Manage** or M opens nnn here for copying, moving and renaming.
    In nnn use `?` for help and `q` to return. For bookmarks press `b` followed by
    `g`, `r`, `s`, `e`, `d` or `h`.
-3. **Terminal** — ksh as root. Tab completes commands and paths or lists matches.
+3. **Terminal** runs ksh as root in the reTTYx Z860 terminal. Tap a tab to select it.
+   **+** opens a tab and **−** minimizes the entire window. **×** asks
+   before closing the active tab and stopping its jobs. Choose **Y Close**
+   to confirm or **N Cancel** to go back. Run `RETTYX_TERM=xterm pda-term` from a console with
+   DISPLAY set to use the previous client. Files still uses xterm for viewers. Tab completes commands and paths or lists matches.
    Ctrl+T opens a tab, Ctrl+N and Ctrl+P switch tabs. Alternatively type
    `new`, `next` or `prev` and press Enter. Type `files` for nnn and `exit`
    to close the current tab. Closing the last tab returns to the desktop.
@@ -119,11 +184,18 @@ The catalog shows Doom, Fallout and all NES games in `/games/roms`. Favourites c
 first (F, or touch the right end of the line), then recent games, then the rest. A SAVE
 mark — the game has a saved game. A grey line — the game's data is missing: the bottom
 line says what to add.
-- **Video** or **V** cycles the preference for future launches. The header shows the
+- **All (V)** changes the default. **Game (G)** cycles the selected title through
+  Classic, Performance, Smooth, Auto and back to All. NES settings follow the ROM path.
+  On normal exit Doom, NES and direct SDL output report the display path, FPS,
+  mean frame interval and 95th percentile. Gaps over 500 ms are excluded and
+  counted separately in the log. The header shows the
   selection saved in `/games/.state`. **Classic** is the default. **Performance** tries
   320×240 with panel doubling. **Smooth** tries two pages on the experimental W100 kernel.
   **Auto** uses one page only after the new driver verifies the chip. Games keep their
-  normal output when QVGA is unavailable. Fallout stays at 640×480. Quit QVGA games before sleep.
+  normal output when QVGA is unavailable. Fallout stays at 640×480. Quit QVGA games before sleep until you have verified the experimental kernel.
+
+The updated `pda-power` shows the last automatic sleep trigger, wake source
+and duration. Run `pda-power sleep` for history. Press Power after opening the lid.
 - **Catalog keys**: up/down — choose, left/right — pages, Enter — play, F — favourite,
   Cancel or Q — back. With the stylus: touch a game, touch it again to play.
 - **Doom**: the public image comes with Freedoom: Phase 1, free game data for the Doom
@@ -183,8 +255,8 @@ files that macOS makes are skipped.
 
 On the Home page press 5 and use Left/Right on the last row (Battery Eco).
 Off keeps the configured timers. Eco caps dim and backlight timers at 15 and
-60 seconds on battery. Max caps them at 10 and 30 seconds. Press B on the
-desktop for the active profile and effective timers. Normal means no caps.
+60 seconds on battery. Max caps them at 10 and 30 seconds. Tap the battery
+for the active profile and effective timers. Normal means no caps.
 STR manual indicates a manual-only kernel. On the C860 STR build with
 automatic sleep, short Power suspends and wakes. Open the lid and press Power.
 Settings offers Sleep after (5 minutes) and Lid sleep after (3 seconds).
@@ -202,9 +274,8 @@ Ordinary backlight timeouts do not pause games.
 **Save before a long break.** The computer remains powered. Idle and critical
 battery shutdown still apply. Unsaved game progress and RAM are lost on shutdown.
 
-- Press **B** on Home for uptime, battery level, time on battery, screen-off
-  and lid-closed times. Enter returns. Run `pda-power` for the same summary
-  or `pda-power log` for CSV. The approximate percentage-point rate requires
+- Run `pda-power` for uptime, battery level, time on battery, screen-off
+  and lid-closed times. Run `pda-power log` for CSV. The approximate percentage-point rate requires
   ten uninterrupted minutes on battery and a decrease in the reported level.
 - After a clean shutdown **R** reopens the last app from Home. Files tries
   the previous directory. Terminal starts up to eight fresh tabs. Games and
@@ -235,7 +306,7 @@ Wait for completion, then run `cd / && umount /sd` before removing the card.
 
 ### Pen
 
-D opens the notebook. Choose ink (1–4), width (W) or eraser (E).
+Personal → Pen (P then 7) or D opens the notebook. Choose ink (1–4), width (W) or eraser (E).
 U undoes up to six actions, C clears, G cycles plain, ruled and grid paper.
 N adds a page, arrows change pages, P opens thumbnails. Tap one to open it.
 Pages save on navigation, overview, export and exit (Q). Close before
@@ -245,7 +316,7 @@ Sketches on CF or mounted SD.
 
 ### Library
 
-Books or L opens Books on CF, SD or /root. Add UTF-8 TXT, FB2, DRM-free text EPUB or TSV
+Personal → Books (P then 8) or L opens Books on CF, SD or /root. Add UTF-8 TXT, FB2, DRM-free text EPUB or TSV
 (up to 4 MiB of text and 512 files per shelf). Tap a title or press Enter.
 Arrows or taps turn pages. Z changes size, M bookmarks and B returns to
 the bookmark. Search with F, Tab for EN/RU, Enter and N for next. Tap the first
@@ -283,3 +354,162 @@ Convert local XYZ tiles on a Mac with
 `python3 tools/prepare_maps.py ~/Tiles Maps/Region.mbtiles`.
 Use Web Mercator PNG/JPEG 256 or 512 pixels at zoom 0–20.
 GPX input is limited to 8 MiB and 20,000 points.
+
+## W9 Power Lab
+
+Press B on the desktop. A selects original oscillator settings and codec
+standby, B enables oscillator power down, C also powers down the codec
+(default). Profiles apply to normal sleep until reboot. Save work, unplug
+AC, stop music and transfers, keep the lid open. Wait three minutes after
+unplugging before comparisons. Press 1, 2 or 3 then Y. Power stops sleep.
+Quick Sleep runs ten 10-second cycles, checks root file I/O and silent audio
+stream progress. Test speaker output separately. Battery and Extended request
+20 and 60 minutes with ADC samples. A new profile first checks RTC for 10 s.
+Safety limits may shorten a run. ADC differences do not measure current.
+Use 4 for hardware, 5 for /exchange/logs/powerlab.csv and 6 for pda-power.
+
+W10 Quick Sleep stops on disk retry, lost IRQ or a CF recovery or file
+check taking at least two seconds. Let pending writes finish before
+shutdown. Press 6 to see boot-wide counters and last probe latency.
+
+### W11 CF check
+
+Save your work, keep the lid open and stop audio and file transfers.
+Press **B** on the desktop. Leave **CF Auto** selected. Press **7**, then
+**Y**. After **PASS 12/12**, disconnect AC and press **1**, then **Y**
+for ten sleep cycles. **CF RECOVERED** indicates a timer-assisted write
+completion. If this appears or a test fails, photograph the result,
+select **Poll** with **M** and repeat the awake check. Stop sleep tests
+on disk errors. See `/exchange/logs/powerlab.csv`. Shut down before
+removing the card.
+
+### W12. Auto vs Poll
+
+Save work, unplug AC, stop playback and file transfers and keep the lid
+open. From the desktop press **B**, select **C Deep**, then **8 → Y**.
+Each mode runs 12 awake writes and three 10-second sleeps. Power wakes
+early and stops the test. Press **5** for results. CF REPROBE means a
+later readiness probe succeeded. CF RECOVERED indicates timer-assisted
+write completion. Repeated CF errors pause automatic sleep until reboot.
+See [STR.md](STR.md#w12-cf-readiness) for codes 11–19. Shut down before
+removing the card.
+
+### W13. CompactFlash queue
+
+Run **B → C → 8 → Y** with the lid open and AC disconnected. Pre and
+Post show wait ticks, last busy operation and remaining bytes on each
+side of sleep. Blocker **20** cancels entry on a busy queue. Blocker
+**15** means the queue stayed busy after wake. Photograph the result
+and shut down before removing the card. See `/exchange/logs/cfqueue.csv`.
+
+### W14. Full battery test
+
+Save work, stop music and transfers, unplug AC and keep the lid open.
+Press **B**, select **C Deep** and check **CF Auto**, then press **9 → Y**.
+Allow about 82–85 minutes for ten 10-second sleeps, Battery (20 minutes)
+and Extended (60 minutes). The screen briefly wakes between intervals.
+The kernel may split long sleeps to check the battery. Press Power once
+during sleep to stop early and wait for the summary.
+
+**CHECK CF** indicates an assisted completion or a successful reprobe.
+**STOPPED** indicates an incomplete run. See `logs/energy-*` on the FAT
+partition for per-cycle data. The estimated drop in percentage points per
+hour (pp/h) includes brief awake checks. Voltage and rounding can mask
+small changes. Shut down before removing the card.
+
+### W15. Component trials
+
+Unplug AC, stop audio and transfers, save your work and use a backed-up
+card. Press **B → C**. **D** cycles Normal → W100 → CF sleep → Audio →
+Normal for tests 1, 2, 3 and 9. Ordinary lid sleep is unchanged.
+Try **W100** with **1 → Y** first. Check display, input and sound after
+ten cycles before **9 → Y**. Stop on errors. CF sleep is experimental
+and targets the root disk. Never remove the card while asleep.
+See `logs/rails.csv` and `logs/energy-*`.
+
+For an off-state reference on battery, press **0 → Y**, shut down
+manually and time the interval externally. After boot let readings settle
+and press **B → 0 → Y** again. The pair in `logs/offstate.csv` includes
+shutdown and boot cost.
+
+### W16 automated comparison
+
+Save work, use a backed-up CF, unplug AC and leave the lid open.
+Use Deep and Auto. The prepared card starts the scan once, with 15
+seconds to cancel by key. B, S, Y runs four ten-minute samples (Normal,
+W100, Audio, CF). B, N, Y runs eight fifteen-minute samples in forward
+then reverse order. Each starts with a ten-second check. Power wakes
+early and stops the series. Any failure stops further trials.
+
+Successful unattended and night scans shut down after a 30-second
+cancel window. Press any key to stay on. An idle lab window closes
+after two minutes. Read logs/scan-* and logs/rails.csv on FAT.
+ADC readings are approximate. Never remove the card during sleep.
+
+### W17 clock and CF scan
+
+Keep the lid open and unplug AC. Start above 75% if possible. The lab
+stops below ADC 195. The first boot starts a scan after 15 seconds.
+Press Power in sleep to stop. Normal, PXA peripherals, W100 dynamic
+clocks and combined clocks with CF standby each run for 10 seconds
+then 10 minutes. A successful auto run shuts down after 30 seconds.
+Keep the CF inserted. Read logs/scan-* after shutdown. B, S, Y repeats
+the scan on W17. B, N, Y runs a two-hour mirrored comparison.
+
+For a separate Sharp ROM baseline run sh /mnt/cf/tools/w17ref.sh
+on battery under Sharp Linux, suspend for 40 minutes by external
+clock, wake and press Enter. Read logs/sharp17.log on FAT.
+
+### W18 video sleep trials
+
+Use a backed-up CF, preferably above 75% charge, with AC, SD and serial
+accessories disconnected. Keep the lid open. The one-shot scan starts
+after a 15-second cancellation window. Normal, Ports, VRAM and PLL
+each run for 10 seconds and then 10 minutes. Allow 42–45 minutes.
+Power during sleep stops the series. A dark screen alone does not
+confirm shutdown. Keep the card inserted until shutdown is confirmed.
+
+The automatic scan saves logs/scan-* and schedules shutdown after 30
+seconds on success or a reported video restore error. A hardware hang
+can prevent shutdown. The next boot uses the original loader.
+For a timed Sharp Linux baseline follow the W17 procedure separately.
+
+### W18.1 W100 retry
+
+Leave the lid open on battery. The one-shot boot scan runs VRAM and
+PLL only, each for 10 seconds then 10 minutes. Allow about 22 minutes
+and confirm shutdown before removing the card. Look for PASS 2/2 in
+logs/scan-*. Manual Scan and Night still cover all four W18 modes.
+
+### W19 sleep comparison
+
+The one-shot W19 boot starts Power Lab after 15 seconds. Unplug AC and keep
+the lid open. A starting charge of 60–80% is preferable. Any key cancels
+the countdown. Power during sleep stops the series.
+Normal, VRAM and PXA+VRAM run forward then in reverse, each with a 10 s
+check and a 600 s measurement. Allow about 65 minutes. After PASS 6/6
+shutdown starts in 30 s. Confirm shutdown before removing CF. Each wake
+is recorded in logs/scan-*. ADC_drop covers 1200 s per mode in raw ADC
+counts, not percentage or current. Manual Scan and Night retain W18 modes.
+
+### W20 overnight PXA+VRAM
+
+Charge the battery, unplug AC and leave the lid open. The one-shot W20
+boot starts after 15 seconds unless cancelled with a key. A 10 s check
+precedes eight hours of sleep. The display can light briefly on each
+wake. Power stops the test. Manual launch is N then Y in Power Lab with
+C Deep and CF Auto. The report in logs/night-* records hourly estimates
+and shorter intervals as voltage drops. Below ADC 195 the test stops.
+The automatic run shuts down after a 30 s countdown on completion or
+failure unless stopped by the user. Confirm shutdown before removing CF.
+
+On W20, automatic lid sleep with C Deep and CF Auto uses PXA+VRAM.
+Press L in Power Lab to toggle normal lid sleep until reboot, then quit
+with Q. The overnight test always uses PXA+VRAM. The next ordinary boot
+uses the previous kernel.
+
+### W21 sleep and session recovery
+
+Close the lid on battery. Press Power before 30 minutes of sleep to return to the live session. On expiry the device wakes, saves the application list and shuts down. Save documents and games first. At next boot pick an application and press Enter. Q dismisses the offer. C → 3 → A reopens the list. Apps restart individually. RAM, running processes and shell commands are lost.
+
+C → 5 → T cycles through 15, 30, 60, 120 minutes and off. This setting persists. The timer counts verified sleep across RTC wakes. Allow extra time for entry, wake checks and shutdown. It covers ordinary lid, button and idle sleep. Power Lab, the manual S test and awake idle shutdown have separate policies.

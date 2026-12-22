@@ -108,3 +108,5 @@ restore)
 *) die "import | backup | restore ARCHIVE" ;;
 esac
 sync
+# Notify the next visible desktop. No CF write or polling while hidden.
+: > /var/run/pda-transfer-done || :

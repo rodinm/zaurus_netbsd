@@ -1,0 +1,29 @@
+diff --git a/experimental/w100/cf_resume.h b/experimental/w100/cf_resume.h
+index f987813..29a4b3e 100644
+--- a/experimental/w100/cf_resume.h
++++ b/experimental/w100/cf_resume.h
+@@ -1,3 +1,3 @@
+-/* SL-C860 root CF only. W32 also recovers a power-cycled socket. */
++/* SL-C860 root CF only. The socket stays powered throughout STR. */
+ #include <dev/ata/wdvar.h>
+ #include <sys/timevar.h>
+@@ -60,5 +60,5 @@ cf_release(void)
+ }
+
+-static int __unused
++static int
+ cf_prepare(void)
+ {
+@@ -87,12 +87,4 @@ cf_probe(struct wd_softc *wd, struct ata_channel *ch, device_t ctrl)
+         cf_fixed = str_cf_config(ctrl, cf_before);
+     if (cf_fixed != cf_before) return 13;
+-#if defined(WLAB) && (WLAB == 32 || WLAB == 33)
+-    /* Check alternate status while the ATA queue is still frozen. */
+-    if (cf_held) {
+-        cf_status=str_cf_status(ctrl);
+-        if ((cf_status & (WDCS_BSY|WDCS_DRDY|WDCS_DRQ|WDCS_DWF))!=WDCS_DRDY)
+-            return 16;
+-    }
+-#endif
+     if (wd->atabus->ata_addref(wd->drvp)) return 14;
+     /* Restore the PCMCIA mapping before restarting queued work. */

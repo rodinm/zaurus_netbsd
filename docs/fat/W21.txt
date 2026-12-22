@@ -1,0 +1,8 @@
+reTTYx Z860 / W21
+Keep CF inserted through startup and update. Boot normally.
+On battery, save work and close lid. Power wakes the live session.
+After 30 minutes asleep, W21 saves an app list and shuts down.
+C > 5 > T changes the timer. C > 3 > A opens the sleep list.
+Enter starts one app again. No RAM, shell or game state is saved.
+For the original hd0a:netbsd kernel create W21.OFF in the CF root.
+Remove W21.OFF to enable W21 again. Original loader is zboot.bak.

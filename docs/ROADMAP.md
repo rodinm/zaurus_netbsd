@@ -5,6 +5,121 @@
 Goal: a 2 GB CF card image for the Sharp Zaurus SL-C860 with NES games and ports of
 classic PC games, tested in QEMU (`-M spitz`) and via a checklist on real hardware.
 
+## Кандидат в релиз Z860 с W33
+
+- [x] W32 прошёл ночной тест на C860, 52 из 52 проверок. На W33
+  пользователь подтвердил восстановление Files и Terminal после сна.
+- [x] Публичный образ запускает W33 с FAT и допускает повтор после расширения
+  раздела. W21 и обычное ядро оставлены для отката. Проверка загрузчика
+  и файлов на образе выполняется в tests/public_boot.py.
+- [ ] Проверить на запасной CF чистую установку, повторную загрузку,
+  подтверждение w33.ok и запасной путь W21. Проверить обновление без
+  потери документов и сохранений на копии рабочей карты.
+- [ ] На том же образе проверить быстрые движения крышки, Power, повторный
+  сон, запись на CF, звук, боковые клавиши, сохранение и отмену при закрытии
+  из списка окон. При белом экране сохранить pda_idle.log и журнал загрузки.
+- [ ] Прогнать make test PROFILE=public, проверить состав публичного образа
+  и архива исходников, SHA256SUMS, инструкции установки и отката. Обновить
+  снимки рабочего стола и описание выпуска на обоих языках.
+- Совместимость с SD, перенос корня на SD и новые режимы W100 остаются
+  отдельными задачами. Указать условия сна W33 в [инструкции](STR.md).
+
+## W20 overnight
+
+- [x] Add eight-hour combined test with hourly battery checkpoints, shorter low-voltage intervals and automatic shutdown.
+- [x] Offer combined lid sleep on W20 with a standard-mode toggle.
+- [ ] Verify overnight duration, battery change, CF, VRAM and lid wake on Boxer before changing release defaults.
+
+## W19 paired sleep comparison
+
+- [x] Add one-shot Normal, VRAM and PXA+VRAM comparison with mirrored order and per-wake checkpoints.
+- [x] Boxer passed 6/6 measurements, 12 wakes, CKEN restored, no VRAM errors or CF retries. ADC drops 2/1/1.
+
+## W18 video sleep trials
+
+- [x] Gate SSP/UARTs and idle MMC, suspend external W100 RAM, restore PLL and compare the mapped aperture in experimental trials.
+- [x] W18 Normal and Ports passed on SL-C860. VRAM stopped before entry on PLL calibration mismatch (27).
+- [x] W18.1 checks the stable PLL bits and schedules only the two missing stages on first boot.
+- [x] W18.1 passed VRAM and PLL on SL-C860 (four timed wakes, zero VRAM errors).
+- [ ] Compare with a timed Sharp Linux measurement before changing idle defaults.
+
+## W17 clock trials
+
+- [x] Compare PXA clocks, W100 dynamic clocks and combined CF standby. Record GPIO, CPR and clock readbacks.
+- [x] W17 on Boxer passed eight wakes. The requested PXA and W100 clock masks were already clear.
+- [x] Add guarded memory and PLL reinitialization for W18.
+
+## W16 automated comparisons
+
+- [x] Single-use boot scan, guarded atomic requests, mirrored night mode and per-step reports.
+- [x] C860 W15 W100 restored in 22/22 cycles. Full run ADC 214 to 207.
+- [x] W16 passed 8/8 RTC wakes on C860. Both CF standby requests completed. Audio outputs stayed at 0x40. Each ten-minute window lost one ADC count.
+
+## W15 component trials
+
+- [x] Add separate W100 display fetch, ATA standby and SCOOP audio experiments, GPIO snapshots and paired off-state samples.
+- [ ] Validate each mode on C860. Compare discharge against W14 and a timed off-state reference before selecting a new default.
+- [ ] Full W100 power gating requires cold resume and video memory reinitialization.
+
+## W14 Power Lab full test
+
+- [x] Chain Quick Sleep, Battery and Extended with checked RTC segments and a single energy report.
+- [x] C860 W14 Deep Auto passed all 14 timed wakes (4900 s). Ten pre-sleep waits, no busy post-resume queues or CF retries. ADC 204 to 195, estimated charge 78% to 55%.
+- [ ] Compare a matched powered-off baseline and investigate standby drain before an overnight run.
+
+## W13 CF queue
+
+- [x] Wait for an idle CF queue, gate new transfers during STR and release on unwind. Record pre/post queue diagnostics in Power Lab.
+- [x] C860 passed 12 awake checks and three RTC wakes per mode. Auto drained two 512-byte writes before entry. All six post-resume queues were idle.
+
+## W12 CF readiness
+
+- [x] Distinguish controller, socket, ATA readiness and IDENTIFY failures. Retry transient checks, record each wake and pause automatic sleep on repeated errors.
+- [x] Add a single Auto vs Poll comparison to Power Lab.
+- [x] W12 passed 12 awake Auto checks on the C860. The second wake stopped at CF ACTIVE (15). Poll was skipped. Continue with W13.
+
+## W11 CF writes
+
+- [x] Add an early status check for missing final PIO write interrupts, a polling comparison and a standalone Power Lab file test.
+- [x] W11 Auto passed 12/12 awake writes. Quick Sleep stopped at 1/10 with blocker 11, one assisted completion and no lost IRQ or retry. Continue with W12.
+
+## W10 CF recovery
+
+- [x] C860_W100 suspend without ATA Standby, restore the socket configuration, check drive readiness and report CF errors in Power Lab.
+- [ ] Confirm 10 clean cycles on the Hyperstone card. W9 had eight lost interrupts despite a passing file check.
+
+## W9 Power Lab
+
+- [x] Switchable oscillator and codec profiles, Quick Sleep, 20 and 60 minute tests, CSV history.
+- [ ] Compare profiles and confirm speaker output on SL-C860.
+
+## W8 Deep Sleep
+
+- [x] Experimental C860 oscillator and codec power down, adaptive RTC,
+      fresh APM reading after resume and sleep diagnostics. See [STR](STR.md).
+- [ ] Verify wake, CF writes, audio and sleep discharge on a real SL-C860.
+
+## Desktop 3.2
+
+- [x] reTTYx Z860 на заставке, рабочем столе и панели терминала.
+- [x] Session Manager сохраняет набор приложений отдельно от последнего запуска.
+- [x] Power Center показывает заряд, профиль, таймеры и последнее пробуждение.
+- [ ] Проверить на SL-C860 смену питания, график APM и восстановление после выключения.
+
+- [x] Поиск, недавние документы, назначение карточек Home, контекстное меню, миниатюры и уведомления.
+- [x] Приветствие reTTYx Z860 в терминале и экран выключения. Сборка через `make desktop32`, проверка в QEMU через `make test-desktop32`.
+- [ ] Проверить на SL-C860 длительное касание, SD, аппаратную кнопку питания и выключение после Power Lab.
+
+## Desktop 3.1
+
+- [x] Control center, built-in wallpapers, CF activity, system information,
+      process monitor and confirmed closing of launcher-owned apps.
+- [x] Release private desktop canvases while hidden. Wake the launcher on
+      child exit. Limit periodic clock and disk redraws to the header.
+- [ ] Validate stylus targets, W100 redraws, audio, wake and battery impact
+      on C860. Compare a complete charge cycle on the same profile.
+- [ ] First-run setup is deferred.
+
 ## Offline desktop and Personal · 2026-12-14
 
 The first version runs locally on NetBSD 10.2. The launcher has pinned and
@@ -96,8 +211,10 @@ Check pen input, RAM with multiple clients, clock alerts and portrait on C860.
 - [x] Explicit STR menu, FFS suspension, W100 redraw after controller
       initialization, PXA255 sleep entry and RTC test interval.
       Verify the desktop in spitz with `make test-str-gui`.
-- [ ] Verify physical resume, input, alarm, power draw and storage on C860
-      before enabling automatic suspend.
+- [x] Confirm VGA resume on C860 via RTC and Power. Add automatic sleep
+      session logging and experimental W100 page preservation.
+- [ ] Measure overnight battery drop in VGA. Verify QVGA resume on C860
+      with both pages, input, audio and storage before wider use.
 - [ ] Verify Sharp ROM handoff, RAM retention, GPIO and RTC wake, W100,
       WM8731 and CF on a spare C860 setup before considering integration.
 - [ ] Follow POWER.md for PXA255 clock changes and hibernation. No automatic trial on boot.
@@ -108,7 +225,10 @@ Check pen input, RAM with multiple clients, clock alerts and portrait on C860.
 - Home, Games, Settings and Files share a header, palette and action buttons.
   Files supports stylus navigation, six locations, sorting, hidden files,
   a read-only viewer and nnn for file operations.
-- Terminal uses ksh completion and tmux tabs. New images include 16 PTY pairs.
+- The reTTYx Z860 terminal uses X11, libvterm 0.3.3, ksh completion and tmux tabs.
+  The default shell uses the native client. Custom commands retain xterm.
+  Run `python3 -m tests.launch_time` on the host to check startup and tabs.
+  Verify the three font sizes, stylus and Ctrl+Tab on C860. New images include 16 PTY pairs.
   On older images the first terminal launch adds missing pairs 2–9 under
   /dev when ptyfs is absent. Rolling back the files leaves these nodes in place.
 - Verify Ctrl+T/N/P on the physical keyboard and test the SD shortcut with
@@ -314,7 +434,101 @@ Also for both builds:
       dirty histories, delayed vertical blank and lost acknowledgement.
 - [x] Shared game presenter for Doom, both NES cores and SDL 1.2/2.
       Catalog mode persistence, experimental fixed-page ioctl and fallback tests.
-- [ ] Fallout CE at 640×480. Compare optional profiling with the current periodic
-      sync, measure palette conversion and dirty tiles during scrolling, then
-      evaluate W100 fills and copies with stylus accuracy and audio checks.
+- [x] Per-title video overrides and exit summaries with FPS, mean and p95 frame intervals.
+- [x] Opt-in W100 Xorg module and solid runs from eight desktop apps.
+- [x] Fallout CE at 640×480 with guarded SDL scroll copies and opt-in profiling.
+- [ ] Measure map scrolling, stylus accuracy, audio and frame times on C860.
+      Compare with Classic and repeat after STR before changing defaults.
 - [ ] Verify scanout latch timing and VGA recovery before promoting Smooth. Compare frame-time percentiles and audio against 2i and full.
+
+### W22 · Панель SL-C860
+
+- [x] Два ручных теста по 10 секунд, журнал на CF, однократная загрузка и возврат на W21. См. [STR](STR.md).
+- [x] W22 на SL-C860. Этап 11 дважды прошёл по RTC за 10 с без повторов CF. В Power Lab W22.1 этапы разделены на P и V.
+- [x] W22.2 автоматически запускает оба этапа по однократному маркеру panel22.once.
+- [ ] Проверить этап 12, картинку, звук и CF на устройстве. Сверить калибровку панели с заводской.
+- [ ] Сравнить ток сна при одинаковых условиях. До проверки не включать управление питанием панели в обычном режиме.
+
+### W23 · Пакетные тесты с CF
+
+- [x] Проверки Deep, VRAM, PLL, LCD и совместного режима, 20 повторов, сценарии day/full/night, отчёт и одна попытка продолжения после перезагрузки.
+- [x] Ожидание отключения питания после отказа W22.2 с кодом 3. Прогон в QEMU с имитацией регистров.
+- [ ] Проверить дневной сценарий на C860, изучить logs/w23.log и только после успешного восстановления сравнивать расход.
+
+### W23.1 · Несколько гипотез за один прогон
+
+- [x] Сверить [исходники Sharp для Boxer](SHARP_SLEEP.md) с регистрами W20 и W22.
+- [x] Добавить sweep, matrix и survey, проверку восстановления GPIO и разбор парных замеров ADC на Mac.
+- [ ] Проверить на C860 восстановление изображения, клавиатуры, звука и CF. Сравнить две серии в противоположном порядке. Повторять только перспективные варианты.
+- [ ] Изолировать влияние CF на штатной системе из NAND и подготовить NetBSD с корнем в RAM для проверки питания гнезда и PCFR.
+
+### W24 · Питание CF из RAM
+
+- [x] W23.1 на C860 прошёл 37 циклов. Падение за два замера по 10 минут составило 4, 4, 3 и 4 отсчёта ADC для Deep, Remote, Keys и Both. Устойчивого выигрыша нет.
+- [x] Однократная загрузка с md0, пять режимов, проверка восстановления CF и запись результатов между циклами. Прогон с имитацией сна в QEMU.
+- [ ] Проверить на C860 отключение и возврат питания CF, режим PCFR=1 и повторяемость разницы ADC. Обычная система остаётся на W21.
+
+### W25 · Сон с SD без CF
+
+- [x] Загрузка диагностической системы из RAM, SD на ld0, журнал data/w25/test.log, проверка MBR и FAT в QEMU без CF.
+- [ ] Сравнить два замера по 600 секунд на C860 с W24 Deep при похожем заряде. Проверить чтение и запись после сна.
+- [ ] Перед переносом корня на SD проверить скорость, целостность данных и восстановление контроллера с загруженной файловой системой.
+- [x] W25.1. Загрузка из RAM через CF с ожиданием извлечения по SCOOP для SD, которую Sharp Linux не читает.
+- [ ] Получить журнал W24 Deep отдельно. При первом возврате CF маркер запуска остался на месте, журнал отсутствовал.
+
+- W26 — собран парный тест из RAM с SD и без обеих карт. В QEMU проверены
+  последовательность замеров и сохранение после пропуска записи. На C860
+  проверить восстановление MMC, повторное подключение SD и разницу ADC
+  за два 20-минутных интервала по `data/w26/test.log` (см. STR.md).
+
+- W27 — автономный тест без карт из RAM, SD отключена. После проверки
+  в QEMU нужен снимок таблицы с C860 через 30 минут. Сравнить изменение
+  ADC с замером при установленной CF в сопоставимых условиях.
+
+- W27 на C860 прошёл 4/4, ADC 210 → 208 за 30 минут без карт.
+- W28 — подготовлен проход из 18 циклов без карт, включая 8 замеров.
+  Сравнить с обоими контрольными интервалами Deep и повторить перспективные
+  режимы на более длинных интервалах. Проверка SDRAM оценивает сохранность данных.
+
+- [Linux Power Lab L1](../experimental/l1/README.md) — собрана автономная
+  Linux 6.1.128 для сопоставления с W27. Проверены загрузка в QEMU Spitz и
+  остановка на Connex без экрана. На C860 проверить вывод, датчики,
+  пробуждение по RTC и сравнить три интервала по 600 секунд с NetBSD.
+
+- [W29 и W30](STR.md#w29-и-w30-восстановление-w100-на-sl-c860) — собраны
+  автономные ядра. W29 проверяет сброс W100 без сна. W30 включает W29,
+  короткие пробы и зеркальное сравнение Control, Sharp и Linux. Проверены
+  модели регистров, запуск из RAM в QEMU и одноразовый загрузчик на макете CF.
+  Остаётся проверка на C860 и подтверждение эффекта длинным A/B/B/A.
+- W30 CF AUTO — вариант с автоматическим журналом на установленной CF.
+  Проверено в QEMU с имитацией сна и записью на FAT. Для проверки
+  на C860 сохранить карту в слоте до выключения и прочитать logs/w30cf.log.
+
+- W30 CF r3 прошёл на C860 12/12. Суммарное падение ADC за два
+  десятиминутных интервала составило Control 2, Sharp 1, Linux 1.
+  Разница в один код требует подтверждения.
+- Linux L1 CF AUTO подготовлен для сравнения с установленной CF.
+  На QEMU Spitz проверены запись и отмонтирование FAT. На C860
+  проверить logs/l1.log и три длинных интервала по 600 секунд.
+- Linux L1 CF AUTO на C860 прошёл 4/4. Три интервала по 600 секунд
+  показали ADC 213 → 213. Для более длинной проверки подготовлен
+  [Linux L2 CF AUTO](../experimental/l1/README.md) с 12 интервалами по
+  600 секунд, отдельной проверкой на 10 секунд и журналом logs/l2.log.
+- Linux L2 на C860 прошёл 13/13, ADC 213 → 213 за 7200 с.
+- [NetBSD W31 CF AUTO](STR.md) подготовлен для сравнения с L2.
+  Проверены сценарии QEMU с имитацией сна, отказа W100 и потери CF.
+  На C860 проверить восстановление CF после снятия питания и журнал
+  logs/w31.log за 12 интервалов по 600 секунд.
+- W31 на C860 прошёл 16/16, ADC 215 → 215 за 7200 с и 13 успешных
+  восстановлений CF с корнем в RAM.
+- [W32 CF root](STR.md) подготовлен для ночной проверки на wd0a.
+  Проверены установка, одноразовая загрузка с возвратом к W21 и
+  сценарии QEMU с имитацией STR и потери прерывания CF. Дождаться
+  аппаратного журнала logs/w32.log за 48 интервалов по 600 с перед
+  решением о переносе в повседневный профиль.
+- W32 на C860 прошёл 52/52 с системным разделом на CF. За 8 ч 48 с
+  ADC 215 → 213, все 49 отключений CF завершились восстановлением.
+- [W33 Stable](STR.md) подготовлен для повседневного сна с отключаемым
+  таймером выключения и откатом на W21. В QEMU проверены сценарии
+  сна, таймера, восстановления сеанса и работа приложений. На SL-C860
+  остаются ранний выход по Power, повторный сон, звук и запись на CF.

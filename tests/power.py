@@ -39,9 +39,11 @@ def exercise(vm, monitor):
     key("right", 2.5)
     if guest_hour() != (before + 1) % 24:
         raise RuntimeError("delayed clock edit failed")
-    # From Hour, go back via Day, Month and Year to the last row.
-    for _ in range(4):
-        key("up")
+    # Settings shows Lid and Sleep only with the STR button sysctl.
+    steps = 6 if re.search(r"(?m)^STR_AVAILABLE$", command(
+        "sysctl -n hw.str.button >/dev/null 2>&1 && echo STR_AVAILABLE || :")) else 4
+    for _ in range(steps):
+        key("up", 0.35)
     key("left", 1)
     log = command("grep '^battery_eco' /etc/pda_idle.conf")
     if not re.search(r"(?m)^battery_eco\s*=\s*0$", log):
@@ -52,8 +54,8 @@ def exercise(vm, monitor):
     if not re.search(r"(?m)^battery_eco\s*=\s*2$", log):
         raise RuntimeError(log)
     key("left", 1)
-    for _ in range(4):
-        key("down")
+    for _ in range(steps):
+        key("down", 0.35)
     key("left")
     key("q", 2)
     if guest_hour() != before:
@@ -152,6 +154,15 @@ def exercise(vm, monitor):
            "^Drain needs")
     expect("echo '780,1388,1,85,0,on,0,0,0,0,0' >>/tmp/sample/power.csv; sh /tmp/report",
            "^Drain needs")
+
+    # A stale APM value after RTC wake used to imply 64 points/h awake.
+    command("echo '1,Lid,14400,80000000,16,100,53,1' >/tmp/sample/sleep.csv; "
+            "echo '58,100,0,100,3,off,215,0,0,0,0' >/tmp/sample/power.csv; "
+            "awk 'BEGIN {for(i=0;i<=14;i++) print 136+i*60 \",\" 14578+i*60 "
+            "\",0,\" (i ? 38 : 53) \",3,off,188,0,0,0,0\"}' >>/tmp/sample/power.csv")
+    report = command("sh /tmp/report")
+    if "Drain needs" not in report or "Cached APM 100% -> 53%" not in report or "points/h" in report:
+        raise AssertionError(report)
 
 
 if __name__ == "__main__":

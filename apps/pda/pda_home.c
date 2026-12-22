@@ -14,7 +14,7 @@
  * are 2x3 on a 480x640 portrait canvas, turned by 90 degrees into the
  * window: X and the W100 stay 640x480, so nothing restarts and games are
  * not affected. The keys beside the screen: jog up/down (Up/Down in X)
- * choose, OK (Right) opens. Which way the picture is turned depends on how
+ * choose, OK (Enter, formerly Right) opens. Which way the picture is turned depends on how
  * the Zaurus is held; the 180 button turns it round (kept in ~/.pda_portrait).
  */
 
@@ -31,6 +31,7 @@
 #include <sys/select.h>
 #include <sys/ioctl.h>
 #include <sys/sysctl.h>
+#include "battery_display.h"
 #include <sys/audioio.h>
 #include <dev/apm/apmbios.h>
 #include <dev/apm/apmio.h>
@@ -41,6 +42,8 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
+#include <sys/mman.h>
+#define PDA_RELEASE_CANVAS
 #include "ui.h"
 #include "display_power.h"
 #include "session.h"
@@ -51,21 +54,20 @@ static Window g_win = 0;
 static GC g_gc = NULL;
 static XImage *g_ximg = NULL;
 
-/* 6 cards, 3x2 in landscape, 2x3 in portrait (positions from layout()) */
+/* Personal has an extra pair of cards. */
 #define CARD_W 190
 #define CARD_H 170
 #define CARD_W_PORTRAIT 217
-#define N_CARDS 6
+#define MAX_CARDS 8
 #define SETTINGS_CARD 4
 
 typedef struct {
     int x, y, w, h;
-    uint16_t accent_col;
 } Card;
 
-static Card cards[N_CARDS];
+static Card cards[MAX_CARDS];
 
-enum { HOME, PERSONAL, FAVOURITES, DRAW, TOOLS, RUNNING };
+enum { HOME, PERSONAL, FAVOURITES, TOOLS, RUNNING, PAGE_COUNT };
 enum { SKETCH = 7, NOTES, CALENDAR, TASKS, CONTACTS, CALC, CLOCK_APP, EXPENSES, LIBRARY, MAPS, POCKET,
        APPS, LANGUAGE = APPS, THEME, ROTATE };
 static int page, foreground = -1;
@@ -74,30 +76,34 @@ static Window windows[APPS];
 static const char *titles[][2] = {
     {"Games","Игры"}, {"Files","Файлы"}, {"Terminal","Терминал"},
     {"Media","Медиа"}, {"Settings","Настройки"}, {"Power","Питание"},
-    {"Battery","Батарея"}, {"Pen","Перо"}, {"Notes","Заметки"},
+    {"Power Lab","Power Lab"}, {"Pen","Перо"}, {"Notes","Заметки"},
     {"Calendar","Календарь"}, {"Tasks","Задачи"}, {"Contacts","Контакты"},
-    {"Calculator","Счёт"}, {"Clock","Часы"}, {"Expenses","Расходы"},
-    {"Library","Книги"}, {"Maps","Карты"}, {"Pocket Unix","Pocket Unix"}, {"Language","Язык"}, {"Theme","Оформление"}, {"Rotate","Поворот"}
+    {"Calc","Счёт"}, {"Clock","Часы"}, {"Expenses","Расходы"},
+    {"Books","Книги"}, {"Maps","Карты"}, {"Pocket Unix","Pocket Unix"}, {"Language","Язык"}, {"Theme","Оформление"}, {"Rotate","Поворот"}
 };
 static const char *descriptions[][2] = {
     {"Library & saves","Игры и сохранения"}, {"Storage & folders","Папки и карты"}, {"",""},
     {"Music, photos, video","Звук, фото, видео"}, {"",""}, {"Shut down safely","Выключить КПК"},
-    {"Charge & usage","Заряд и расход"}, {"Pen & paper","Рисование"},
-    {"Folders & search","Папки и поиск"}, {"Events & birthdays","События и даты"},
-    {"Priorities & repeats","Сроки и повторы"}, {"Address book","Адресная книга"},
+    {"Charge & usage","Заряд и расход"}, {"D   Sketch","D   Рисование"},
+    {"Folders & search","Папки и поиск"}, {"Events & dates","События и даты"},
+    {"Lists & repeats","Сроки и повторы"}, {"Address book","Адресная книга"},
     {"Math & hex","Математика и HEX"}, {"Timer & stopwatch","Таймер и секундомер"},
-    {"Monthly overview","Отчёт за месяц"}, {"Books & albums","Книги и альбомы"}, {"M   MBTiles + GPX","M   MBTiles + GPX"}, {"U   Lua + shell","U   Lua + shell"}, {"English / Русский","English / Русский"},
+    {"Monthly overview","Отчёт за месяц"}, {"L   Library","L   Библиотека"}, {"M   MBTiles + GPX","M   MBTiles + GPX"}, {"U   Lua + shell","U   Lua + shell"}, {"English / Русский","English / Русский"},
     {"Light / Dark","Светлая / Тёмная"}, {"Tablet 180","Планшет 180"}
 };
 static const char *tabs[][2] = {
-    {"Home","Домой"}, {"Personal","Личное"}, {"Stars","Важное"},
-    {"Pen","Перо"}, {"Tools","Сервис"}, {"Running","Открыто"}, {"Books","Книги"}
+    {"Home","Домой"}, {"Personal","Личное"}, {"Favorites","Избранное"},
+    {"Tools","Сервис"}, {"Running","Открыто"}
 };
 
+static int home_apps[4]={0,1,2,3};
+static int card_count(void) { return page==PERSONAL ? MAX_CARDS : 6; }
 static int app_at(int slot) {
+    static const int personal[] = {NOTES,CALENDAR,TASKS,CONTACTS,CALC,CLOCK_APP,SKETCH,LIBRARY};
+    if (slot<0 || slot>=card_count()) return -1;
     static const int tools[] = {EXPENSES,POCKET,LANGUAGE,THEME,ROTATE,MAPS};
-    if (page == HOME) return slot;
-    if (page == PERSONAL) return NOTES + slot;
+    if (page == HOME) return slot<4?home_apps[slot]:slot;
+    if (page == PERSONAL) return personal[slot];
     if (page == TOOLS) return tools[slot];
     for (int a = 0; a < APPS; a++) {
         if ((page == RUNNING ? children[a] != 0 : !!(pinned & (1U<<a))) && !slot--)
@@ -106,10 +112,12 @@ static int app_at(int slot) {
     return -1;
 }
 
+static int wallpaper;
 static void save_desktop(void) {
     FILE *f = fopen(DESKTOP_PREFS ".new", "w");
     if (!f) return;
-    int ok = fprintf(f, "%d %d %u\n", russian, paper, pinned) > 0;
+    int ok = fprintf(f, "%d %d %u %d\n%d %d %d %d\n", russian, paper, pinned, wallpaper,
+        home_apps[0],home_apps[1],home_apps[2],home_apps[3]) > 0;
     if (!fclose(f) && ok) rename(DESKTOP_PREFS ".new", DESKTOP_PREFS);
 }
 
@@ -206,7 +214,21 @@ static const char *sleep_reason(void) {
     case 7: return TR("RTC alarm active","Активен будильник RTC");
     case 8: return TR("Watchdog active","Активен сторожевой таймер");
     case 9: return TR("Disk sync busy","Идёт запись на диск");
+    case 12: return TR("CF option invalid","Ошибка настройки CF");
+    case 13: return TR("CF configuration lost","Сбой конфигурации CF");
+    case 14: return TR("CF bus unavailable","Шина CF недоступна");
+    case 15: return TR("CF transfer busy","Идёт обмен с CF");
+    case 16: return TR("CF drive not ready","Карта CF не готова");
+    case 17: return TR("CF command busy","Команда CF занята");
+    case 18: return TR("CF IDENTIFY failed","Сбой IDENTIFY на CF");
+    case 20: return TR("CF busy before sleep","CF занята перед сном");
+    case 19: return TR("CF model changed","Модель CF изменилась");
+    case 11: return TR("CF recovery failed. Check pda-power","Ошибка CF. См. pda-power");
     case 10: return TR("Requires active 640x480 display","Нужен экран 640x480");
+    case 23: return TR("Charge the battery before deep sleep","Зарядите батарею перед глубоким сном");
+    case 27: return TR("Unexpected W100 state","Проверьте режим W100");
+    case 36: return TR("Check CF mounts and transfers","Проверьте разделы и операции с CF");
+    case 37: return TR("Check CF and remove SD before sleep","Проверьте CF и извлеките SD перед сном");
     default: return TR("Check AC, charge, audio, RTC and VGA",
                        "Проверьте питание, заряд, звук, RTC и VGA");
     }
@@ -219,6 +241,7 @@ static void next_alarm(void) {
     int seconds=10;
     for (size_t i=0;i<sizeof(presets)/sizeof(presets[0]);i++)
         if (presets[i]>sleep_seconds) { seconds=presets[i]; break; }
+    if (seconds>600 && str_value("hw.str.lab_version")==33) seconds=10;
     if (sysctlbyname("hw.str.interval",NULL,NULL,&seconds,sizeof(seconds))<0) {
         XBell(g_dpy,0);
     }
@@ -333,8 +356,15 @@ static void load_session(void) {
 /* the 180 button in the portrait bottom bar */
 
 static void layout(void) {
-    for (int i = 0; i < N_CARDS; i++) {
+    for (int i = 0; i < card_count(); i++) {
         Card *c = &cards[i];
+        if (page==PERSONAL) {
+            c->w=portrait ? CARD_W_PORTRAIT : 144;
+            c->h=portrait ? 127 : CARD_H;
+            c->x=portrait ? 16+(i%2)*(c->w+14) : 17+(i%4)*154;
+            c->y=portrait ? 58+(i/2)*135 : 60+(i/4)*185;
+            continue;
+        }
         if (portrait) {
             c->x = 16 + (i % 2) * (CARD_W_PORTRAIT + 14);
             c->y = 58 + (i / 2) * (CARD_H + 12);
@@ -356,8 +386,8 @@ static void set_portrait(int on) {
 /* 1 if the desktop has to turn (folded or opened since it was drawn). The
  * start and every turn go to pdagui.log with the time since boot and the
  * hinge switches' reading at that moment (hw.zkbd.hinge, -1 without). */
-static int check_position(int start) {
-    int pos = read_position(), on = pos == POS_TABLET, hinge = -1;
+static int position_changed(int start,int pos) {
+    int on = pos == POS_TABLET, hinge = -1;
     size_t len = sizeof(hinge);
     struct timespec ts;
 
@@ -375,6 +405,7 @@ static int check_position(int start) {
 /* ---- time, battery, A/C, volume, backlight ---- */
 
 typedef struct {
+    int day, month;
     int min;            /* minute of the day, for the clock */
     int batt;           /* %, -1 unknown */
     int ac;             /* 1 on, 0 off, -1 unknown */
@@ -422,11 +453,17 @@ static void read_status(void) {
     size_t len;
     int fd;
 
+    st.day = tm->tm_mday;
+    st.month = tm->tm_mon + 1;
     st.min = tm->tm_hour * 60 + tm->tm_min;
+    static struct battery_display gauge;
+    struct timespec now;
+    int critical = 0;
     st.batt = st.ac = -1;
     if ((fd = open("/dev/apm", O_RDONLY)) >= 0) {
         memset(&pi, 0, sizeof(pi));
         if (ioctl(fd, APM_IOC_GETPOWER, &pi) == 0) {
+            critical = pi.battery_flags & APM_BATT_FLAG_CRITICAL;
             if (pi.battery_life <= 100)
                 st.batt = pi.battery_life;
             if (pi.ac_state == APM_AC_ON || pi.ac_state == APM_AC_OFF)
@@ -437,29 +474,70 @@ static void read_status(void) {
     len = sizeof(st.chg);
     if (sysctlbyname("hw.zapm.charge", &st.chg, &len, NULL, 0) == -1)
         st.chg = -2;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    st.batt = battery_display_update(&gauge, now.tv_sec, st.ac, st.chg, st.batt, critical);
     volume(0);
     light(0);
 }
 
-/* ", charging", ", A/C" ... after the battery level */
-static const char *power_text(void) {
-    if (st.ac != 1)
-        return "";
-    switch (st.chg) {
-    case 1:  return ", charging";
-    case 2:  return ", full";
-    case -1: return ", error";
-    default: return ", A/C";
-    }
+static const char *power_text(int compact) {
+    if (st.chg == 1) return compact ? "CHG" : TR("Charging","Зарядка");
+    if (st.ac != 1) return compact ? "..." : TR("Measuring","Замер");
+    if (st.chg == -1) return compact ? "AC !" : TR("Charge error","Ошибка зарядки");
+    if (st.chg == 2) return compact ? "AC end" : TR("Charge stopped","Заряд завершён");
+    return compact ? "AC" : TR("External power","От сети");
 }
 
-static void status_text(char *buf, size_t len) {
-    char b[16] = "--", v[16] = "--";
+/* Keep the same touch targets in both orientations. */
+static int header_action(int x) {
+    if (x >= ui_w-104) return CLOCK_APP;
+    if (x >= ui_w-210) return 6;
+    if (!portrait && x>=224 && x<322) return CALENDAR;
+    return -1;
+}
 
-    if (st.batt >= 0) snprintf(b, sizeof(b), "%d%%", st.batt);
-    if (st.vol >= 0) snprintf(v, sizeof(v), "%d%%", st.vol * 100 / 255);
-    snprintf(buf, len, "Bat %s%s   Vol %s", b,
-        st.ac != 1 ? "" : st.chg == 1 ? " chg" : " AC", v);
+#include "desktop31.h"
+#include "desktop32.h"
+
+static void dashboard_bar(void) {
+    char text[32];
+    ui_header(tabs[page][russian]);
+    int cf=portrait?226:306;
+    int lens=ui_w-218;
+    draw_rect(lens-8,14,12,12,2,UI_MINT);
+    for (int j=0;j<6;j++) fill_rect(lens+2+j,24+j,3,3,UI_MINT);
+    if (busy_cf>=0) {
+        fill_rect(cf,12,24,22,busy_cf?UI_ACCENT:UI_PANEL);
+        draw_string(cf+4,15,"CF",busy_cf?UI_BG:UI_MUTED,1);
+    }
+    if (!portrait) {
+        draw_rect(236,14,16,16,2,UI_MUTED);
+        fill_rect(236,18,16,2,UI_MUTED);
+        fill_rect(239,11,2,6,UI_MUTED);
+        fill_rect(247,11,2,6,UI_MUTED);
+        snprintf(text,sizeof(text),"%02d.%02d",st.day,st.month);
+        draw_string(262,16,text,UI_TEXT,1);
+        if (st.vol>=0) {
+            snprintf(text,sizeof(text),TR("Vol %d%%","Звук %d%%"),st.vol*100/255);
+            draw_string(338,16,text,UI_MUTED,1);
+        }
+    }
+    int x=ui_w-204;
+    uint16_t ink=(st.batt>=0 && st.batt<=20) || (st.ac==1 && st.chg==-1)
+        ? UI_ACCENT : UI_MINT;
+    draw_rect(x,15,28,16,2,ink);
+    fill_rect(x+28,20,3,6,ink);
+    if (st.batt>=0) {
+        fill_rect(x+4,19,20*st.batt/100,8,ink);
+        snprintf(text,sizeof(text),"%d%%",st.batt);
+    } else {
+        if (st.chg==1) draw_string(x+10,15,"+",ink,1);
+        snprintf(text,sizeof(text),"%s",power_text(1));
+    }
+    draw_string(x+40,16,text,ink,1);
+    fill_rect(ui_w-105,12,1,22,UI_BORDER);
+    snprintf(text,sizeof(text),"%02d:%02d",st.min/60,st.min%60);
+    draw_string(ui_w-92,8,text,UI_TEXT,2);
 }
 
 /* SETTINGS card: -/+ buttons of the volume (row 0) and backlight (row 1) */
@@ -496,6 +574,17 @@ static int status_button(int index, int x, int y, int *row) {
     return 0;
 }
 
+/* The bitmap font has no star glyph. Use the same mark on cards and tab. */
+static void favorite_star(int cx,int y,uint16_t ink) {
+    static const uint16_t bits[]={
+        0x0040,0x0040,0x00e0,0x00e0,0x1fff,0x0ffe,0x07fc,
+        0x03f8,0x03f8,0x03b8,0x071c,0x060c,0x0404
+    };
+    for (int row=0;row<13;row++)
+        for (int col=0;col<13;col++)
+            if (bits[row] & (1U<<col)) fill_rect(cx-6+col,y+row,1,1,ink);
+}
+
 static void render_dashboard(void) {
     /* Palette */
     uint16_t c_bg      = UI_BG;    /* Slate-900 */
@@ -506,51 +595,62 @@ static void render_dashboard(void) {
     uint16_t c_dim     = UI_MUTED; /* Dim text */
     char buf[48];
 
-    for (int i = 0; i < N_CARDS - 1; i++)
-        cards[i].accent_col = i < 2 ? UI_ACCENT : UI_MINT;
-    cards[5].accent_col = rgb(244, 63, 94);   /* Rose Red */
-
-    /* 1. Background */
-    fill_rect(0, 0, ui_w, ui_h, c_bg);
-
-    /* 2. Top Header (portrait: no room for the system line) */
-    ui_header(tabs[page][russian]);
-    status_text(buf, sizeof(buf));
-    if (!portrait) draw_string(ui_w - 108 - 8 * (int)strlen(buf), 16, buf, UI_MINT, 1);
-    snprintf(buf, sizeof(buf), "%02d:%02d", st.min / 60, st.min % 60);
-    draw_string(ui_w - 100, 8, buf, c_text, 2);
-
+    int running=0;
+    for (int a=0; a<APPS; a++) running+=children[a]!=0;
+    wallpaper_paint(0,0,ui_w,ui_h,wallpaper);
+    dashboard_bar();
 
     /* 3. Cards */
-    for (int i = 0; i < N_CARDS; i++) {
+    layout();
+    for (int i = 0; i < card_count(); i++) {
         Card *c = &cards[i];
         int is_sel = (i == selected);
 
+        int app = app_at(i), mid = c->x + c->w/2;
+        if (app < 0) {
+            if (is_sel && app_at(0)>=0)
+                draw_rect(c->x,c->y,c->w,c->h,1,c_border);
+            continue;
+        }
         fill_rect(c->x, c->y, c->w, c->h, is_sel ? c_card_sel : c_card_bg);
         draw_rect(c->x, c->y, c->w, c->h, is_sel ? 3 : 1, is_sel ? UI_ACCENT : c_border);
         if (is_sel) {
             fill_rect(c->x+3,c->y+3,c->w-6,2,UI_ACCENT);
             fill_rect(c->x+c->w-43,c->y,40,5,UI_MINT);
         }
-        int app = app_at(i), mid = c->x + c->w/2;
-        if (app < 0) {
-            if (!i) draw_string(c->x+12,c->y+72,page == RUNNING ?
-                TR("No open apps","Нет открытых окон") : TR("F or + to pin","F или + для выбора"),c_dim,1);
-            continue;
-        }
         uint16_t accent = app == 5 ? rgb(224,60,82) : (i < 2 ? UI_ACCENT : UI_MINT);
         fill_rect(c->x+10,c->y+10,22,22,accent);
         char number[2] = {'1'+i,0};
         draw_string(c->x+17,c->y+13,number,c_bg,1);
-        if (app < APPS && app != 5)
-            draw_string(c->x+c->w-27,c->y+10,pinned & (1U<<app) ? "*" : "+",
-                        pinned & (1U<<app) ? UI_ACCENT : UI_MUTED,2);
-        if (app < APPS && children[app]) fill_rect(c->x+10,c->y+c->h-9,c->w-20,3,UI_MINT);
+        if (page==RUNNING) {
+            window_control(c->x+c->w-WIN_WIDTH-4,c->y+20,WIN_WIDTH,GLYPH_CLOSE);
+        } else if (app < APPS && app != 5) {
+            if (pinned & (1U<<app)) favorite_star(c->x+c->w-20,c->y+16,UI_ACCENT);
+            else draw_string(c->x+c->w-27,c->y+10,"+",UI_MUTED,2);
+        }
+        if (app < APPS && children[app]) {
+            fill_rect(c->x+10,c->y+c->h-9,c->w-20,3,UI_MINT);
+            if (app != SETTINGS_CARD && page!=RUNNING) {
+                const char *label=TR("OPEN","ОКНО");
+                fill_rect(mid-25,c->y+7,50,20,UI_MINT);
+                draw_string(mid-16,c->y+9,label,c_bg,1);
+            }
+        } else if (page==HOME && app==resume_action && app!=SETTINGS_CARD) {
+            const char *label=TR("R Resume","R Вернуть");
+            draw_string(mid-4*cells(label),c->y+10,label,c_dim,1);
+        }
         const char *title = titles[app][russian];
+        if (page==RUNNING && app<APPS && preview[app]) {
+            for (int y=0;y<TH;y++)
+                memcpy(ui_buf+(c->y+38+y)*ui_w+mid-TW/2,preview[app]+y*TW,TW*2);
+            draw_rect(mid-TW/2-1,c->y+37,TW+2,TH+2,1,c_border);
+            draw_string(mid-4*cells(title),c->y+134,title,c_text,1);
+            continue;
+        }
         if (app == SETTINGS_CARD) {
             draw_string(c->x+39,c->y+13,title,c_text,1);
-            if (st.batt >= 0) snprintf(buf,sizeof(buf),TR("Battery %d%%%s","Заряд %d%%%s"),st.batt,power_text());
-            else strcpy(buf,TR("Battery: --","Заряд: --"));
+            if (st.batt >= 0) snprintf(buf,sizeof(buf),TR("Battery %d%%","Заряд %d%%"),st.batt);
+            else snprintf(buf,sizeof(buf),"%s",power_text(0));
             draw_string(c->x+12,c->y+44,buf,c_text,1);
             draw_level(c,0,TR("Volume","Звук"),st.vol,0,255,accent,c_dim);
             draw_level(c,1,TR("Light","Яркость"),st.light,st.light_min,st.light_max,accent,c_dim);
@@ -565,7 +665,8 @@ static void render_dashboard(void) {
                 app == THEME ? (paper ? TR("Light","День") : TR("Dark","Ночь")) : "180";
             draw_string(mid-8*cells(label),c->y+33,label,accent,2);
         }
-        draw_string(mid-8*cells(title),c->y+79,title,c_text,2);
+        int compact=page==PERSONAL && (portrait || cells(title)>8);
+        draw_string(mid-(compact?4:8)*cells(title),c->y+(compact?76:79),title,c_text,compact?1:2);
         if (app==3 && windows[3]) {
             ui_button(mid-82,c->y+116,94,46,TR("Play / II","Пуск / II"),0);
             ui_button(mid+12,c->y+116,70,46,">>",0);
@@ -578,26 +679,36 @@ static void render_dashboard(void) {
             }
         } else {
             const char *desc=descriptions[app][russian];
-            draw_string(mid-4*cells(desc),c->y+132,desc,c_dim,1);
+            if (cells(desc)*8<=c->w-6)
+                draw_string(mid-4*cells(desc),c->y+(c->h<150?98:132),desc,c_dim,1);
         }
     }
     ui_footer(ui_h-42);
-    static const int strip[]={HOME,PERSONAL,FAVOURITES,DRAW,6,TOOLS,RUNNING};
-    for (int i=0;i<7;i++) {
-        int t=strip[i];
+    for (int t=0;t<PAGE_COUNT;t++) {
         const char *label=t==PERSONAL && portrait?TR("PIM","Личное"):tabs[t][russian];
-        int x=i*ui_w/7, width=(i+1)*ui_w/7-x;
+        if (t==RUNNING) {
+            snprintf(buf,sizeof(buf),"%s %d",portrait ? TR("Apps","Окна") : label,running);
+            label=buf;
+        }
+        int x=t*ui_w/PAGE_COUNT, width=(t+1)*ui_w/PAGE_COUNT-x;
         if (t==page) {
             fill_rect(x,ui_h-42,width,42,UI_FOCUS);
             fill_rect(x,ui_h-42,width,3,UI_MINT);
         }
-        draw_string(x+width/2-4*cells(label),ui_h-28,label,t==page ? UI_MINT : UI_TEXT,1);
+        if (t==FAVOURITES) {
+            favorite_star(x+width/2,ui_h-37,UI_ACCENT);
+            if (portrait) label=TR("Favs","Избр.");
+        }
+        draw_string(x+width/2-4*cells(label),ui_h-(t==FAVOURITES?20:28),
+                    label,t==page ? UI_MINT : UI_TEXT,1);
     }
-    if (!portrait && (page==RUNNING || (page==HOME && resume_action<0)))
-        draw_string(226,16,TR("Ctrl+Tab  Apps","Ctrl+Tab  Окна"),UI_MUTED,1);
-    if (resume_action>=0 && page==HOME && !portrait) {
-        snprintf(buf,sizeof(buf),"R %s",titles[resume_action][russian]);
-        draw_string(237,16,buf,UI_MUTED,1);
+    if (app_at(0)<0) {
+        const char *heading=page==RUNNING ? TR("No open apps","Нет открытых окон") :
+            TR("No favourites","Нет избранных");
+        const char *hint=page==RUNNING ? TR("Home   Desktop","Home   На рабочий стол") :
+            TR("F or + to pin an app","F или + для добавления");
+        draw_string(ui_w/2-8*cells(heading),ui_h/2-38,heading,c_text,2);
+        draw_string(ui_w/2-4*cells(hint),ui_h/2+12,hint,UI_MINT,1);
     }
     if (confirm_power) {
         int x = ui_w / 2, y = ui_h / 2;
@@ -617,7 +728,9 @@ static void render_dashboard(void) {
                 ui_button(x-196,y+4,392,44,TR("C   Diagnostics","C   Диагностика"),0);
             } else {
                 if (sleep_seconds>0)
-                    ui_button(x-196,y-48,392,48,TR("S   Sleep (experimental)","S   Сон (эксперимент)"),0);
+                    ui_button(x-196,y-48,392,48,str_value("hw.str.lab_version")==33 ?
+                        TR("S   Timed sleep","S   Сон по таймеру") :
+                        TR("S   Sleep (experimental)","S   Сон (эксперимент)"),0);
                 draw_string(x-196,y+14,TR("Y turns off the device","Y выключает устройство"),c_dim,1);
             }
         } else if (report) {
@@ -657,13 +770,35 @@ static void render_dashboard(void) {
 }
 
 /* draw and show a rectangle of the canvas (in portrait turned into the window) */
+/* The server already owns every submitted XPutImage. Release the private
+ * canvases while another app owns the screen. Always repaint on return. */
+#define CANVAS_BYTES (SCREEN_W*SCREEN_H*sizeof(uint16_t))
+static uint16_t *canvas(void) {
+    void *p=mmap(NULL,CANVAS_BYTES,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
+    if (p==MAP_FAILED) { perror("desktop canvas"); exit(1); }
+    return p;
+}
+static void release_canvases(void) {
+    if (fb) munmap(fb,CANVAS_BYTES);
+    if (pfb) munmap(pfb,CANVAS_BYTES);
+    fb=pfb=ui_buf=NULL;
+    g_ximg->data=NULL;
+}
 static void show(int x, int y, int w, int h) {
-    render_dashboard();
+    if (!fb) fb=canvas();
+    if (portrait && !pfb) pfb=canvas();
+    if (!portrait && pfb) { munmap(pfb,CANVAS_BYTES); pfb=NULL; }
+    ui_buf=portrait?pfb:fb;
+    g_ximg->data=(char *)fb;
+    if (panel) draw_panel();
+    else if (popup==FIND_ALL || popup==PICK_APP) overlay();
+    else if (y==0 && h==48) dashboard_bar();
+    else { render_dashboard(); overlay(); }
     if (portrait) {
         to_window_rect(&x, &y, &w, &h);
         turn_rect(x, y, w, h);
     }
-    XPutImage(g_dpy, g_win, g_gc, g_ximg, x, y, x, y, w, h);
+    ui_present(g_dpy, g_win, g_gc, g_ximg, x, y, w, h);
     XFlush(g_dpy);
 }
 
@@ -672,34 +807,77 @@ static void dashboard(void) {
     foreground = -1;
     read_zone();
     read_status();
-    check_position(0);
+    position_changed(0,read_position());
     XMapRaised(g_dpy, g_win);
     XSetInputFocus(g_dpy, g_win, RevertToParent, CurrentTime);
     show(0,0,ui_w,ui_h);
 }
 
+static int child_pipe[2]={-1,-1};
+static void child_event(int sig) {
+    int saved=errno;
+    (void)sig;
+    (void)write(child_pipe[1],"x",1);
+    errno=saved;
+}
+/* Keep the launch list in RAM. Foreground first, no shutdown or lab commands. */
+static void live_apps(void) {
+    char ids[64]="";
+    for (int i=-1;i<APPS;i++) {
+        int a=i<0?foreground:i;
+        if (a<0 || a==5 || a==6 || !children[a] || (i>=0 && a==foreground)) continue;
+        char item[12];
+        snprintf(item,sizeof(item),"%s%d",*ids?" ":"",a);
+        strlcat(ids,item,sizeof(ids));
+    }
+    session_put("live",ids);
+}
 static void reap(void) {
     pid_t pid;
     while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
         for (int a=0; a<APPS; a++) if (children[a]==pid) {
+            if (closing==a) closing=-1;
+            free(preview[a]); preview[a]=NULL;
             children[a]=0;
+            live_apps();
             windows[a]=None;
             if (foreground==a) dashboard();
             else if (foreground<0) show(0,0,ui_w,ui_h);
         }
 }
 
-static void switch_home(void) {
+static void confirm_close(int app) {
+    if (app<0 || app>=APPS || !children[app]) return;
+    open_panel(TASK_PANEL);
+    saved_view=0;
+    closing=app;
+    close_pid=children[app];
+    close_from_running=1;
+}
+
+static void switch_home(int destination) {
     /* A game may be writing directly to the W100 outside X. */
-    if (foreground==0 || foreground==5) return;
+    if (foreground==5) return;
     if (foreground>=0) {
         Window focus;
         int revert;
         XGetInputFocus(g_dpy,&focus,&revert);
         if (focus==None || focus==PointerRoot || focus==g_win) return;
+        if (foreground==0) {
+            XClassHint hint={0};
+            XWindowAttributes attr;
+            if (!XGetClassHint(g_dpy,focus,&hint)) return;
+            int catalog=hint.res_name && !strcmp(hint.res_name,"pda_games");
+            XFree(hint.res_name);
+            XFree(hint.res_class);
+            if (!catalog || !XGetWindowAttributes(g_dpy,focus,&attr) ||
+                attr.map_state!=IsViewable) return;
+        }
         windows[foreground]=focus;
+        capture(foreground);
     }
-    page=RUNNING;
+    dismiss(); open_panel(0);
+    page=destination;
     selected=0;
     dashboard();
 }
@@ -711,6 +889,7 @@ static int xerror(Display *d, XErrorEvent *e) {
     return 0;
 }
 
+static const char *lab_once;
 static void launch_app(int action) {
     pid_t pid;
 
@@ -734,9 +913,12 @@ static void launch_app(int action) {
         }
         XUnmapWindow(g_dpy,g_win);
         XRaiseWindow(g_dpy,top);
+        if (*launch_path) send_document(focus);
         XSetInputFocus(g_dpy,focus,RevertToParent,CurrentTime);
         XFlush(g_dpy);
         foreground=action;
+        live_apps();
+        release_canvases();
         return;
     }
     int open=0;
@@ -750,15 +932,32 @@ static void launch_app(int action) {
         return;
     }
     confirm_power = 0;
+    if (action==5) {
+        pid=fork();
+        if (pid==0) {
+            execl("/usr/bin/pda_home","pda_home","--poweroff",(char *)NULL);
+            execl("/sbin/shutdown","shutdown","-p","now",(char *)NULL);
+            _exit(1);
+        }
+        if (pid>0) { foreground=5; children[5]=pid; }
+        else notify(TR("Cannot shut down","Ошибка выключения"));
+        return;
+    }
     if (action < 5) {
         char key[2] = { '0' + action, 0 };
         session_put("app", key);
     }
     XUnmapWindow(g_dpy,g_win);
-    XSync(g_dpy,False);
+    XFlush(g_dpy);
+    release_canvases();
     pid = fork();
     if (pid == 0) {
-        if (restoring) setenv("PDA_RESTORE", "1", 1);
+        (void)setpgid(0,0);
+        char desktop[32];
+        snprintf(desktop,sizeof(desktop),"%lu",g_win);
+        setenv("RETTYX_DESKTOP",desktop,1);
+        if (*launch_path) setenv("PDA_DOCUMENT",launch_path,1);
+        if (restoring) setenv("PDA_RESTORE", restoring==3?"sleep":restoring==2?"workspace":"1", 1);
         if (action==LIBRARY || action==POCKET || action==MAPS) {
             char home[32];
             snprintf(home,sizeof(home),"%lu",g_win);
@@ -772,6 +971,8 @@ static void launch_app(int action) {
         } else if (action == 7) {
             execl("/usr/bin/pda_draw", "pda_draw", (char *)NULL);
         } else if (action == 6) {
+            if (lab_once) sleep(4); /* let X startup finish setting focus */
+            execl("/usr/bin/power_lab", "power_lab", lab_once, (char *)NULL);
             execl("/usr/bin/pda-term", "pda-term", "-title", "Battery", "-e",
                   "/bin/sh", "-c", "pda-power; echo; echo 'Enter  Back'; read answer", NULL);
         } else if (action == 0) {
@@ -779,7 +980,9 @@ static void launch_app(int action) {
             execl("/usr/bin/pda_games", "pda_games", (char *)NULL);
         } else if (action == 1) {
             setenv("NNN_BMS", "g:/games;r:/games/roms;s:/games/saves;e:/exchange;d:/sd;h:/root", 1);
-            execl("/usr/bin/pda_files", "pda_files", NULL);
+            char home[32];
+            snprintf(home,sizeof(home),"%lu",g_win);
+            execl("/usr/bin/pda_files", "pda_files", home, (char *)NULL);
         } else if (action == 2) {
             execl("/usr/bin/pda-term", "pda-term", NULL);
         } else if (action == 3) {
@@ -788,14 +991,14 @@ static void launch_app(int action) {
             execl("/usr/bin/pda_media","pda_media",home,(char *)NULL);
         } else if (action == SETTINGS_CARD) {
             execl("/usr/bin/pda_settings", "pda_settings", (char *)NULL);
-        } else if (action == 5) {
-            system("/sbin/shutdown -p now");  /* runs rc stop scripts: logs to the FAT */
-            exit(0);
+
         }
         exit(1);
     } else if (pid > 0) {
+        (void)setpgid(pid,pid);
         children[action]=pid;
         foreground=action;
+        live_apps();
     } else dashboard();
 }
 
@@ -810,14 +1013,69 @@ static void boot_mark(void) {
 }
 
 static int card_at(int x, int y) {
-    for (int i = 0; i < N_CARDS; i++)
+    for (int i = 0; i < card_count(); i++)
         if (x >= cards[i].x && x < cards[i].x + cards[i].w &&
             y >= cards[i].y && y < cards[i].y + cards[i].h)
             return i;
     return -1;
 }
 
+static void hide_cursor(Display *d, Window w) {
+    XColor blank = {0};
+    Pixmap mask = XCreateBitmapFromData(d,w,"",1,1);
+    Cursor hidden = XCreatePixmapCursor(d,mask,mask,&blank,&blank,0,0);
+    XFreePixmap(d,mask);
+    XDefineCursor(d,w,hidden);
+    XFreeCursor(d,hidden);
+}
+
+static int shutdown_screen(const char *why) {
+    /* X can fail or hang. The parent must still power off. */
+    pid_t splash=fork();
+    if (splash!=0) {
+        if (splash>0) sleep(2);
+        execl("/sbin/shutdown","shutdown","-p","now",why,(char *)NULL);
+        if (splash>0) kill(splash,SIGTERM);
+        return 1;
+    }
+    alarm(15);
+    Display *d=XOpenDisplay(NULL);
+    if (d && DefaultDepth(d,DefaultScreen(d))==16) {
+        int scr=DefaultScreen(d);
+        XSetWindowAttributes attr={.override_redirect=True};
+        Window w=XCreateWindow(d,DefaultRootWindow(d),0,0,640,480,0,CopyFromParent,
+            InputOutput,CopyFromParent,CWOverrideRedirect,&attr);
+        ui_preferences(); ui_font(d); load_flip();
+        ui_set_portrait(read_position()==POS_TABLET);
+        fb=canvas();
+        if (portrait) pfb=canvas();
+        ui_buf=portrait?pfb:fb;
+        XImage *im=XCreateImage(d,DefaultVisual(d,scr),16,ZPixmap,0,(char *)fb,640,480,16,0);
+        if (im && ui_buf && fb) {
+            int x=ui_w/2,y=ui_h/2;
+            fill_rect(0,0,ui_w,ui_h,UI_BG);
+            rettyx_logo(x-140,y-112,8);
+            draw_string(x-16,y-45,"Z860",UI_MINT,1);
+            const char *title=TR("Shutting down","Выключение");
+            const char *hint=TR("Saving data. Keep the card inserted.","Сохраняем данные. Не извлекайте карту.");
+            draw_string(x-8*cells(title),y-14,title,UI_TEXT,2);
+            draw_string(x-4*cells(hint),y+38,hint,UI_MUTED,1);
+            for (int j=0;j<7;j++) fill_rect(x-68+j*20,y+88,16,4,j<3?UI_ACCENT:UI_MINT);
+            if (portrait) turn_rect(0,0,640,480);
+            hide_cursor(d,w);
+            XMapRaised(d,w);
+            XSetInputFocus(d,w,RevertToParent,CurrentTime);
+            ui_present(d,w,DefaultGC(d,scr),im,0,0,640,480);
+            XSync(d,False);
+            sleep(12); /* stay mapped until X is stopped */
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc>=2 && !strcmp(argv[1],"--poweroff"))
+        return shutdown_screen(argc>2?argv[2]:"reTTYx Z860");
     FILE *prefs = fopen(TERM_SIZE_FILE, "r");
     if (prefs) {
         int size = fgetc(prefs);
@@ -869,12 +1127,13 @@ int main(int argc, char **argv) {
     win_attr.override_redirect = 1;
     XChangeWindowAttributes(g_dpy, g_win, CWOverrideRedirect, &win_attr);
 
-    XSelectInput(g_dpy, g_win, KeyPressMask | ButtonPressMask | PointerMotionMask | ExposureMask);
+    XSelectInput(g_dpy, g_win, KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | ExposureMask);
     XMapWindow(g_dpy, g_win);
     XRaiseWindow(g_dpy, g_win);
     XSetInputFocus(g_dpy, g_win, 2 /* RevertToParent */, 0 /* CurrentTime */);
 
     g_gc = XCreateGC(g_dpy, g_win, 0, NULL);
+    ui_buf=fb=canvas();
     g_ximg = XCreateImage(g_dpy, vis, depth, 2, 0, (char *)fb, SCREEN_W, SCREEN_H, 16, 0);
     if (!g_ximg) {
         fprintf(stderr, "Error: Failed to create XImage.\n");
@@ -882,16 +1141,26 @@ int main(int argc, char **argv) {
     }
 
     ui_preferences();
+    prefs=fopen(DESKTOP_PREFS,"r");
+    if (prefs) {
+        if (fscanf(prefs,"%*d%*d%*u%d",&wallpaper)!=1 || wallpaper<0 || wallpaper>2)
+            wallpaper=0;
+        int a[4];
+        if (fscanf(prefs,"%d%d%d%d",a,a+1,a+2,a+3)==4) {
+            int ok=1;
+            for (int i=0;i<4;i++) {
+                if (a[i]<0 || a[i]>=APPS || a[i]==4 || a[i]==5) ok=0;
+                for (int j=0;j<i;j++) if (a[i]==a[j]) ok=0;
+            }
+            if (ok) memcpy(home_apps,a,sizeof(a));
+        }
+        fclose(prefs);
+    }
     if (argc == 2 && !strcmp(argv[1], "--startup")) {
         /* The hardware X server already runs with -nocursor. */
-        XColor blank = {0};
-        Pixmap mask = XCreateBitmapFromData(g_dpy,g_win,"",1,1);
-        Cursor hidden = XCreatePixmapCursor(g_dpy,mask,mask,&blank,&blank,0,0);
-        XFreePixmap(g_dpy,mask);
-        XDefineCursor(g_dpy,g_win,hidden);
-        XFreeCursor(g_dpy,hidden);
+        hide_cursor(g_dpy,g_win);
         rettyx_startup();
-        XPutImage(g_dpy, g_win, g_gc, g_ximg, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+        ui_present(g_dpy, g_win, g_gc, g_ximg, 0, 0, SCREEN_W, SCREEN_H);
         XSync(g_dpy, False);
         /* Keep startup short. Do not launch apps from taps on the splash. */
         for (int i=0; i<15; i++) {
@@ -904,23 +1173,59 @@ int main(int argc, char **argv) {
     }
     ui_font(g_dpy);
     XSetErrorHandler(xerror);
-    XGrabKey(g_dpy,XKeysymToKeycode(g_dpy,XK_Tab),ControlMask,root,False,
-             GrabModeAsync,GrabModeAsync);
+    /* C860 Home sends XT 0x3e (F4). Allow Caps Lock and Num Lock. */
+    KeyCode home_key=XKeysymToKeycode(g_dpy,XK_F4);
+    KeyCode tab_key=XKeysymToKeycode(g_dpy,XK_Tab);
+    const unsigned locks[]={0,LockMask,Mod2Mask,LockMask|Mod2Mask};
+    for (unsigned i=0;i<4;i++) {
+        if (home_key) XGrabKey(g_dpy,home_key,locks[i],root,False,GrabModeAsync,GrabModeAsync);
+        if (tab_key) XGrabKey(g_dpy,tab_key,ControlMask|locks[i],root,False,GrabModeAsync,GrabModeAsync);
+    }
     read_zone();
     read_status();
     load_flip();
     set_portrait(0);
+    disk_sample();
     load_session();
-    check_position(1);
+    live_apps();
+    if (access(SLEEP_PENDING,F_OK)==0) {
+        open_panel(TASK_PANEL);
+        saved_view=2;
+        load_workspace();
+        if (!saved_count) open_panel(0);
+        unlink(SLEEP_PENDING);
+    }
+    position_changed(1,read_position());
     show(0, 0, ui_w, ui_h);
     XSync(g_dpy, False);
     boot_mark();
+    /* Confirm only after X has displayed the new desktop. */
+    if (!access("/exchange/w33.try",F_OK) && str_value("hw.str.lab_version")==33 &&
+        !rename("/exchange/w33.try","/exchange/w33.ok")) sync();
 
     struct display_power power;
     watch_display_power(g_dpy, &power);
     struct timespec last_status, now;
     clock_gettime(CLOCK_MONOTONIC, &last_status);
 
+    if (pipe2(child_pipe,O_NONBLOCK|O_CLOEXEC)==0)
+        signal(SIGCHLD,child_event);
+    /* Consume the marker before forking. Never repeat on X restart. */
+    static const struct { int kernel; const char *pending, *used, *option; } jobs[] = {
+        {32, "/exchange/w32.start", "/exchange/w32.used", "--night32"},
+        {23, "/exchange/w23.start", "/exchange/w23.used", "--batch"},
+        {22, "/exchange/panel22.once", "/exchange/panel22.used", "--panel"},
+        {20, "/exchange/w20.once", "/exchange/w20.used", "--overnight"}
+    };
+    for (unsigned i=0;i<sizeof(jobs)/sizeof(jobs[0]);i++) {
+        if (access(jobs[i].pending,F_OK) || str_value("hw.str.lab_version")!=jobs[i].kernel ||
+            rename(jobs[i].pending,jobs[i].used)) continue;
+        sync();
+        lab_once=jobs[i].option;
+        launch_app(6);
+        lab_once=NULL;
+        break;
+    }
     int running = 1;
     while (running) {
         reap();
@@ -939,12 +1244,27 @@ int main(int argc, char **argv) {
             }
 
             FD_ZERO(&fds);
+            int nfds=ConnectionNumber(g_dpy)+1;
+            if (child_pipe[0]>=0) {
+                FD_SET(child_pipe[0],&fds);
+                if (nfds<=child_pipe[0]) nfds=child_pipe[0]+1;
+                if (foreground>=0 || power.dark) tv=(struct timeval){30,0};
+            }
             FD_SET(ConnectionNumber(g_dpy), &fds);
-            if (select(ConnectionNumber(g_dpy) + 1, &fds, NULL, NULL, &tv) == 0) {
+            int ready=select(nfds,&fds,NULL,NULL,&tv);
+            if (ready<0) continue;
+            if (ready && child_pipe[0]>=0 && FD_ISSET(child_pipe[0],&fds)) {
+                char signals[64];
+                while (read(child_pipe[0],signals,sizeof(signals))>0) {}
+                continue;
+            }
+            if (ready==0) {
                 PdaStatus old = st;
 
-                if (foreground>=0 || power.dark || read_position() == POS_CLOSED) continue;
-                if (check_position(0)) {
+                if (foreground>=0 || power.dark) continue;
+                int position=read_position();
+                if (position==POS_CLOSED) continue;
+                if (position_changed(0,position)) {
                     show(0, 0, ui_w, ui_h);
                     continue;
                 }
@@ -952,32 +1272,94 @@ int main(int argc, char **argv) {
                 if (now.tv_sec - last_status.tv_sec < 2)
                     continue;
                 last_status = now;
+                if (popup) continue;
+                if (panel==MONITOR) {
+                    monitor_sample(0);
+                    show(20,104,ui_w-40,320);
+                    continue;
+                }
+                if (panel==ENERGY) {
+                    static time_t plotted;
+                    read_status();
+                    if (old.batt!=st.batt || old.ac!=st.ac || old.chg!=st.chg ||
+                        now.tv_sec-plotted>=30) {
+                        show(0,98,ui_w,260);
+                        plotted=now.tv_sec;
+                    }
+                    continue;
+                }
+                if (panel && panel!=QUICK) continue;
                 read_status();
-                if (memcmp(&old, &st, sizeof(st)) != 0) {
-                    show(0,0,ui_w,ui_h);
+                int previous=busy_cf;
+                if (!panel) disk_sample();
+                if (!panel && notifications()) { show(0,0,ui_w,ui_h); continue; }
+                if (memcmp(&old,&st,sizeof(st)) || previous!=busy_cf) {
+                    int levels=old.batt!=st.batt || old.ac!=st.ac || old.chg!=st.chg ||
+                        old.vol!=st.vol || old.light!=st.light;
+                    if (panel || confirm_power || levels) show(0,0,ui_w,ui_h);
+                    else show(0,0,ui_w,48);
                 }
                 continue;
             }
         }
         XNextEvent(g_dpy, &ev);
         if (display_changed(g_dpy, &power, &ev)) {
+            if (!power.dark && foreground>=0 && foreground!=0 && foreground!=5) {
+                /* VRAM may have changed without an X visibility transition.
+                 * Ask the focused client to repaint. Never clear its pixels. */
+                Window focus;
+                int revert;
+                XGetInputFocus(g_dpy,&focus,&revert);
+                if (focus!=None && focus!=PointerRoot && focus!=g_win) {
+                    XEvent paint={0};
+                    paint.xexpose.type=Expose;
+                    paint.xexpose.window=focus;
+                    paint.xexpose.width=SCREEN_W;
+                    paint.xexpose.height=SCREEN_H;
+                    XSendEvent(g_dpy,focus,False,ExposureMask,&paint);
+                    XFlush(g_dpy);
+                }
+            }
             if (!power.dark && foreground<0) {
-                check_position(0);
+                position_changed(0,read_position());
                 read_status();
                 show(0,0,ui_w,ui_h);
             }
             continue;
         }
 
+        if (!confirm_power && ev.type==KeyPress && ev.xkey.keycode==home_key &&
+            !(ev.xkey.state & ~(LockMask|Mod2Mask))) {
+            switch_home(foreground<0 && page==HOME && !panel && !popup ? RUNNING : HOME);
+            continue;
+        }
+        if (!confirm_power && ev.type==ClientMessage &&
+            ev.xclient.message_type==XInternAtom(g_dpy,"PDA_MINIMIZE",False)) {
+            Window focus;
+            int revert;
+            XGetInputFocus(g_dpy,&focus,&revert);
+            if (foreground>=0 && (focus==(Window)ev.xclient.data.l[0] ||
+                (foreground==1 && !ev.xclient.data.l[0]))) switch_home(HOME);
+            continue;
+        }
         if (!confirm_power && ((ev.type==KeyPress && (ev.xkey.state & ControlMask) &&
                 XLookupKeysym(&ev.xkey,0)==XK_Tab) ||
                 (ev.type==ClientMessage && ev.xclient.message_type==XInternAtom(g_dpy,"PDA_HOME",False)))) {
-            switch_home();
+            switch_home(RUNNING);
             continue;
         }
         if (foreground>=0) continue;
         if (ev.type == Expose) {
             need_redraw = 1;
+        } else if (popup) {
+            popup_input(&ev);
+            need_redraw=ev.type==KeyPress || ev.type==ButtonPress;
+        } else if (panel) {
+            panel_input(&ev);
+            need_redraw=ev.type==KeyPress || ev.type==ButtonPress;
+        } else if (!confirm_power && ev.type==KeyPress && XLookupKeysym(&ev.xkey,0)==XK_c) {
+            open_panel(QUICK);
+            need_redraw=1;
         } else if (confirm_power) {
             if (ev.type == KeyPress) {
                 KeySym k = XLookupKeysym(&ev.xkey, 0);
@@ -1012,6 +1394,24 @@ int main(int argc, char **argv) {
                 }
             }
             need_redraw = 1;
+        } else if (ev.type==KeyPress && (XLookupKeysym(&ev.xkey,0)==XK_slash ||
+                    XLookupKeysym(&ev.xkey,0)==XK_s)) {
+            find_all(); need_redraw=1;
+        } else if (ev.type==KeyPress && XLookupKeysym(&ev.xkey,0)==XK_e && app_at(selected)>=0) {
+            if (page==HOME && selected<4) pick_app();
+            else if (app_at(selected)<APPS && app_at(selected)!=5) popup=CARD_MENU;
+            need_redraw=1;
+        } else if (ev.type==ButtonRelease && held>=0) {
+            int x=ev.xbutton.x,y=ev.xbutton.y,slot=held;
+            held=-1;
+            if (portrait) to_portrait(x,y,&x,&y);
+            if (slot==card_at(x,y)) {
+                selected=slot;
+                int app=app_at(slot);
+                if (app>=0 && app<APPS && app!=5 && ev.xbutton.time-pressed>=550) popup=CARD_MENU;
+                else launch_app(app);
+            }
+            need_redraw=1;
         } else if (ev.type == MotionNotify) {
             int mx = ev.xmotion.x, my = ev.xmotion.y, i;
             if (portrait)
@@ -1025,19 +1425,35 @@ int main(int argc, char **argv) {
             int bx = ev.xbutton.x, by = ev.xbutton.y, i, row, d;
             if (portrait)
                 to_portrait(bx, by, &bx, &by);
+            if (by>=0 && by<46 && bx>=0 && bx<138) {
+                open_panel(QUICK);
+                show(0,0,ui_w,ui_h);
+                continue;
+            }
+            held=-1;
+            if (by>=0 && by<46 && bx>=ui_w-234 && bx<ui_w-210) {
+                find_all(); show(0,0,ui_w,ui_h); continue;
+            }
+            if (by>=0 && by<46 && header_action(bx)>=0) {
+                if (header_action(bx)==6) open_panel(ENERGY);
+                else launch_app(header_action(bx));
+                need_redraw=1;
+                continue;
+            }
             i = card_at(bx, by);
             int app=app_at(i<0 ? 0 : i);
-            if (by>=ui_h-44 && bx>=0 && bx<ui_w) {
-                int tab=bx*7/ui_w;
-                if (tab==4) { launch_app(LIBRARY); continue; }
-                if (tab>4) tab--;
-                if (tab==DRAW) launch_app(SKETCH);
+            if (by>=ui_h-42 && bx>=0 && bx<ui_w) {
+                int tab=((bx+1)*PAGE_COUNT-1)/ui_w;
+                if (tab==RUNNING && page==RUNNING) open_panel(TASK_PANEL);
                 else { page=tab; selected=0; }
                 need_redraw=1;
-            } else if (i>=0 && bx>=cards[i].x+cards[i].w-37 && by<cards[i].y+42) {
+            } else if (page==RUNNING && i>=0 && bx>=cards[i].x+cards[i].w-WIN_WIDTH-4 && by<cards[i].y+39) {
+                confirm_close(app);
+                need_redraw=1;
+            } else if (page!=RUNNING && i>=0 && bx>=cards[i].x+cards[i].w-37 && by<cards[i].y+42) {
                 pin(app);
                 need_redraw=1;
-            } else if (i>=0 && app==3 && windows[3] && by>=cards[i].y+116) {
+            } else if (page!=RUNNING && i>=0 && app==3 && windows[3] && by>=cards[i].y+116) {
                 XEvent msg={0};
                 msg.xclient.type=ClientMessage; msg.xclient.window=windows[3];
                 msg.xclient.message_type=XInternAtom(g_dpy,"PDA_MEDIA",False);
@@ -1045,13 +1461,13 @@ int main(int argc, char **argv) {
                 msg.xclient.data.l[0]=bx<cards[i].x+cards[i].w/2+12?3:8;
                 XSendEvent(g_dpy,windows[3],False,NoEventMask,&msg);
                 XFlush(g_dpy);
-            } else if (i >= 0 && app == 2 && by >= cards[i].y + 120) {
+            } else if (page!=RUNNING && i >= 0 && app == 2 && by >= cards[i].y + 120) {
                 int x = bx - cards[i].x - cards[i].w / 2 + 81;
                 if (x >= 0 && x < 162 && by < cards[i].y + 160)
                     set_term_size(x / 54);
                 selected = i;
                 need_redraw = 1;
-            } else if (i >= 0 && app == SETTINGS_CARD && (d = status_button(i, bx, by, &row)) != 0) {
+            } else if (page!=RUNNING && i >= 0 && app == SETTINGS_CARD && (d = status_button(i, bx, by, &row)) != 0) {
                 if (row == 0)
                     volume(d * 16);
                 else
@@ -1060,13 +1476,14 @@ int main(int argc, char **argv) {
                 need_redraw = 1;
             } else if (i >= 0) {
                 selected = i;
-                show(0, 0, ui_w, ui_h);
-                launch_app(app_at(i));
+                held=i; pressed=ev.xbutton.time;
                 need_redraw = 1;
             }
+        } else if (page==RUNNING && ev.type==KeyPress && XLookupKeysym(&ev.xkey,0)==XK_x) {
+            confirm_close(app_at(selected));
+            need_redraw=1;
         } else if (ev.type==KeyPress && XLookupKeysym(&ev.xkey,0)==XK_Tab) {
-            page=(page+1)%6;
-            if (page==DRAW) page++;
+            page=(page+1)%PAGE_COUNT;
             selected=0; need_redraw=1;
         } else if (ev.type==KeyPress && XLookupKeysym(&ev.xkey,0)==XK_f) {
             pin(app_at(selected)); need_redraw=1;
@@ -1075,13 +1492,13 @@ int main(int argc, char **argv) {
         } else if (ev.type==KeyPress && (XLookupKeysym(&ev.xkey,0)==XK_q || XLookupKeysym(&ev.xkey,0)==XK_Escape)) {
             page=HOME; selected=0; need_redraw=1;
         } else if (ev.type == KeyPress && portrait) {
-            /* the keys beside the screen: jog Up/Down, OK Right (Cancel Left) */
+            /* the keys beside the screen: jog Up/Down, OK Enter, Cancel Esc */
             KeySym k = XLookupKeysym(&ev.xkey, 0);
             if (k == XK_Up) {
-                selected = (selected + N_CARDS - 1) % N_CARDS;
+                selected = (selected + card_count() - 1) % card_count();
                 need_redraw = 1;
             } else if (k == XK_Down) {
-                selected = (selected + 1) % N_CARDS;
+                selected = (selected + 1) % card_count();
                 need_redraw = 1;
             } else if (k == XK_Right || k == XK_Return || k == XK_KP_Enter) {
                 launch_app(app_at(selected));
@@ -1097,7 +1514,7 @@ int main(int argc, char **argv) {
                 launch_app(LIBRARY);
                 need_redraw=1;
             } else if (k == XK_d) {
-                launch_app(7);
+                launch_app(SKETCH);
                 need_redraw = 1;
             } else if (k == XK_b) {
                 launch_app(6);
@@ -1106,29 +1523,29 @@ int main(int argc, char **argv) {
                 page = HOME;
                 selected = resume_action;
                 restoring = 1;
-                launch_app(app_at(selected));
+                launch_app(resume_action);
                 restoring = 0;
                 need_redraw = 1;
             } else if (k == XK_t) {
                 page=HOME; selected = 2;
                 set_term_size((term_size + 1) % 3);
                 need_redraw = 1;
-            } else if (k >= XK_1 && k <= XK_6) {
+            } else if (k >= XK_1 && k < XK_1 + (KeySym)card_count()) {
                 selected = (int)(k - XK_1);
                 launch_app(app_at(selected));
                 need_redraw = 1;
-            } else if (k >= XK_KP_1 && k <= XK_KP_6) {
+            } else if (k >= XK_KP_1 && k < XK_KP_1 + (KeySym)card_count()) {
                 selected = (int)(k - XK_KP_1);
                 launch_app(app_at(selected));
                 need_redraw = 1;
             } else if (k == XK_Left) {
-                selected = (selected + N_CARDS - 1) % N_CARDS;
+                selected = (selected + card_count() - 1) % card_count();
                 need_redraw = 1;
             } else if (k == XK_Right) {
-                selected = (selected + 1) % N_CARDS;
+                selected = (selected + 1) % card_count();
                 need_redraw = 1;
             } else if (k == XK_Up || k == XK_Down) {
-                selected = (selected + 3) % N_CARDS;
+                selected = (selected + card_count()/2) % card_count();
                 need_redraw = 1;
             } else if (k == XK_Return || k == XK_KP_Enter || k == XK_space) {
                 launch_app(app_at(selected));

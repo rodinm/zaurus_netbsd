@@ -3,6 +3,21 @@
 Reviewed from NetBSD 10.2 sources (`src/sys/arch/zaurus`, `src/sys/arch/arm/xscale`),
 2026-10-25. Power draw can only be measured on real hardware: QEMU does not model power.
 
+## W33 Stable on the C860
+
+The [W33 build and rollback instructions](STR.md) cover the daily CF
+kernel. Short Power, closing the lid and inactivity start battery-only
+suspend with periodic RTC checks. Leave SD out. Open the lid and press
+Power to wake. The sleep shutdown timer defaults to off for W33 only.
+Use C, 5, T to select a timer. The separate idle shutdown outside suspend
+and the low battery policy remain active. W32 passed the eight-hour
+hardware test. On the C860, Files and Terminal retained their state across
+W33 suspend. One rapid close/open left the screen white until Home.
+The updated kernel increments `hw.zkbd.reopens` on debounced lid openings.
+The idle daemon requests a repaint even if both edges occurred between
+polls. Check `pda_idle.log` for `missed=1` after shutdown. This mitigation
+still needs a physical check.
+
 ## C860 power checks (2026-12-15)
 
 On hardware, AC detection and the orange LED followed the adapter after
@@ -219,3 +234,63 @@ The uptime in pda-power is the latest sampled CLOCK_MONOTONIC value, which
 excludes STR on this kernel. A wall-clock delta differing from the monotonic
 delta by more than two seconds breaks the drain estimate. This prevents
 charging awake time for a long sleep or a manual clock change.
+
+### Automatic sleep history
+
+Run `pda-power` for the last decision and session summary. Use
+`pda-power sleep` for the CSV. Each row combines RTC maintenance cycles
+until the daemon stops re-entering sleep. The duration sums time asleep.
+The trigger is Power, Lid or Idle. Wake is the final hexadecimal mask.
+The temporary log restarts at 64 KiB and is exported to the boot log
+directory on FAT during clean shutdown. Manual kernel tests are separate.
+
+For an overnight baseline use VGA on battery, save work and close the lid.
+Open it in the morning, press Power and capture both reports before shutting
+down. Repeat at comparable initial charge. A rate appears for the last
+session after at least an hour with battery-only samples and a drop in
+reported percentage. Gauge rounding and recovery can skew short runs.
+Compare several nights before changing defaults.
+
+STR saves and restores CKEN peripheral gates. Dynamic PXA255 CPU clock
+changes require separate validation of clock and memory timing, CF I/O
+and audio on hardware. This build leaves the CPU frequency unchanged.
+
+### Games and display timers
+
+While the catalog waits for a game, it holds a shared lock in tmpfs.
+With the lid open, pda_idle treats this as activity even without X events.
+This also covers demos and pause screens. Exit the game to resume idle
+timers. Closing the lid, pressing Power and the empty battery warning
+remain available. Launching a binary directly bypasses the catalog.
+Run `python3 -m tests.game_activity` to check lock release in QEMU.
+
+### C860 battery readout
+
+The desktop shows CHG during charging, AC ! on a charger error and AC end
+when charging stops (including the driver timeout). The ADC voltage under
+charge is unsuitable for estimating remaining capacity. After unplugging,
+allow 90 seconds for settling. A 100% reading on battery needs 180 seconds
+of sustained readings. The desktop limits upward recovery to one percentage
+point per minute. Drops and low readings are reported immediately.
+These are display heuristics. APM, power.csv and kernel protection retain
+raw estimates. Run `make test-policy` and optionally replay recorded data
+with `build/test-battery /path/to/logs/*/power.csv`.
+
+### SL-C860 sleep calibration capture
+
+The W6 follow-up diagnostic kernel (netbsd.cal) publishes the raw MAX1111
+battery sample already used for the mode 3 check in hw.str.preflight_adc.
+It is the last preflight value, not a live voltage. The 189 ADC and 40%
+guards are unchanged. pda_idle logs the start timestamp, cached ADC, fresh
+ADC and cached APM percentage in pda_idle.log after each automatic attempt.
+Ignore negative readings (-999 on kernels without this sysctl). Pair each
+successful preflight with the following STR elapsed and wake lines. A failed
+attempt is not a sleep interval. The log spans boots, so use the latest run.
+
+After unplugging, leave the desktop idle with the lid open for 3 minutes.
+Close the lid for 60–90 minutes, wake with Power, wait 3 minutes, then shut
+down normally. Compare preflight ADC at successive RTC wakes and power.csv
+after settling. APM polls every 60 awake seconds and can lag through several
+RTC cycles. pda-power skips 90 seconds after gaps for the awake rate and
+does not infer sleep drain from cached APM endpoints. Neither series measures
+current or usable mAh. Avoid changing the discharge curve from one session.

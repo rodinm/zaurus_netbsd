@@ -1,0 +1,16 @@
+reTTYx Z860 / W22 / Power Lab 22.2 / SL-C860 only
+
+Start on battery with lid open. No key presses required.
+Power Lab selects Deep + CF Auto. After a 6 s countdown the LCD
+test sleeps for 10 s. After a clean pass and a 4 s countdown the
+LCD + VRAM + PLL test sleeps for 10 s. Press any key during a
+countdown to cancel. Power wakes early and stops the sequence.
+
+Wait for PASS 2/2 or a failure. Check the image and sound. Press Q,
+shut down normally, then remove CF. Logs are in logs/panel22.log.
+PASS is a software check only. No rail sensor. Uses Sharp VGA
+fallback calibration. Stop if the panel flickers or looks wrong.
+
+w22.once selects W22 once. Next cold boot uses W21. W21.OFF selects
+the original loader. panel22.once starts the sequence once on W22.
+Without that file use Power Lab P then Y, followed by V then Y.

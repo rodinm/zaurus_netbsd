@@ -60,6 +60,7 @@ static int w100_set_qvga(struct w100_softc *sc, int on)
 }
 #include "../experimental/w100/str_gate.h"
 #include "../experimental/w100/str_driver.h"
+#include "../experimental/w100/reset_engine.h"
 
 static struct w100_softc *device;
 static int mock_ioctl(unsigned long req,void *data)
@@ -124,9 +125,10 @@ int main(void)
 
     device=&sc;
     assert(!rectangles(0,mem) && starts==7);
+    assert(!w29_pattern(&sc) && starts==9);
     reg[0x140/4]=0;
     assert(str_display_ioctl(&sc,&c,true)==ETIMEDOUT && !busy && delays==20000);
     reg[0x140/4]=0x110;
-    assert(wb_run(&sc,&c)==EIO && starts==7);
+    assert(wb_run(&sc,&c)==EIO && starts==9);
     puts("PASS W100 register model, guards and timeout");
 }

@@ -1,0 +1,38 @@
+--- zkbdmap.h
++++ zkbdmap.h
+@@ -100,7 +100,7 @@
+     KC(12),	KS_a,
+     KC(13),	KS_z,
+     KC(14),	KS_Cmd,		KS_Alt_L,
+-    KC(15),	KS_KP_Right,					/* OK, (ext) */
++    KC(15),	KS_Return,					/* OK, (ext) */
+     KC(16),	KS_Cmd_BrightnessDown,	KS_3,	KS_numbersign,
+     KC(17),	KS_Cmd_BrightnessUp,	KS_4,	KS_dollar,
+     KC(18),	KS_e,		KS_E,		KS_equal,
+@@ -108,7 +108,7 @@
+     KC(20),	KS_d,		KS_D,		KS_grave,
+     KC(21),	KS_x,
+     KC(22),	KS_Control_L,
+-    KC(23),	KS_KP_Left,					/*Cancel (ext)*/
++    KC(23),	KS_Escape,					/*Cancel (ext)*/
+     KC(24),	KS_5,		KS_percent,
+     KC(25),	KS_r,		KS_R,		KS_plus,
+     KC(26),	KS_t,		KS_T,		KS_bracketleft,
+@@ -267,7 +267,7 @@
+     /* KC(12), */	0x1e, /* KS_a, */
+     /* KC(13), */	0x2c, /* KS_z, */
+     /* KC(14), */	0x38, /* KS_Cmd,	KS_Alt_L, */
+-    /* KC(15), */	0xcd, /* KS_KP_Right, OK, (ext) */
++    /* KC(15), */	0x1c, /* KS_Return, OK, (ext) */
+     /* KC(16), */	0x04, /* KS_3,	KS_numbersign, */
+     /* KC(17), */	0x05, /* KS_4,	KS_dollar, */
+     /* KC(18), */	0x12, /* KS_e,	KS_E,	KS_equal, */
+@@ -275,7 +275,7 @@
+     /* KC(20), */	0x20, /* KS_d,	KS_D,	KS_grave, */
+     /* KC(21), */	0x2d, /* KS_x, */
+     /* KC(22), */	0x1d, /* KS_Control_L, */
+-    /* KC(23), */	0xcb, /* KS_KP_Left, cancel (ext), */
++    /* KC(23), */	0x01, /* KS_Escape, cancel (ext), */
+     /* KC(24), */	0x06, /* KS_5,	KS_percent, */
+     /* KC(25), */	0x13, /* KS_r,	KS_R,	KS_plus, */
+     /* KC(26), */	0x14, /* KS_t,	KS_T,	KS_bracketleft, */

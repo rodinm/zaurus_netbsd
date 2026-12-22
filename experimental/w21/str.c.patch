@@ -1,0 +1,674 @@
+diff --git a/experimental/str/str.c b/experimental/str/str.c
+index 7972fad..0705c98 100644
+--- a/experimental/str/str.c
++++ b/experimental/str/str.c
+@@ -100,7 +100,5 @@ static const char * const targets[] = {
+     "w100lcd0",
+ #endif
+-#ifndef RAM25
+     "wd0"
+-#endif
+ };
+
+@@ -161,46 +159,6 @@ restore_timer(uint32_t count, uint32_t match[4], uint32_t ier)
+ #include "cf_resume.h"
+ #include "sleep_probe.h"
+-#ifdef RAM24
+-#include "w24plan.h"
+-#include <sys/disklabel.h>
+-static int w24_id, w24_ok, w24_cpr, w24_ready;
+-static int lab_version = 24, lab_revision, lab_active;
+-#else
+-#if defined(RAM28) || defined(W33)
+-#ifdef W33
+-#include "daily.h"
+-static int deep_active, deep_verified;
+-#else
+-#include "w28_plan.h"
+-#endif
+-#ifdef WLAB
+-static int lab_version = WLAB, lab_revision, lab_active;
+-static int w29_awake;
+-#if WLAB == 32 || WLAB == 33
+-#define W32_ROOT
+-#endif
+-#if WLAB >= 31
+-#define W31_CF
+-static int w24_cpr, w24_ready, w31_cut;
+-#endif
+-#else
+-static int lab_version = 28, lab_revision, lab_active;
+-#endif
+-#ifndef W33
+-static int w28_done;
+-#endif
+-static int w28_before, w28_after;
+-#elif defined(RAM27)
+-static int lab_version = 27, lab_revision, lab_active;
+-#elif defined(RAM26)
+-static int lab_version = 26, lab_revision, lab_active;
+-#elif defined(RAM25)
+-static int lab_version = 25, lab_revision = 1, lab_active;
+-#else
+-static int lab_version = 23, lab_revision = 1, lab_active;
+-#endif
+-#endif
++static int lab_version = 21, lab_revision = 0, lab_active;
+ static int trial, trial_ok, panel_before, panel_sleep, panel_after;
+-static int dir2_sleep, dir2_after, scoop_after;
+ static int scoop_before, scoop_sleep, scoop_dir, gpio0_sleep, gpio1_sleep, gpio2_sleep;
+ int str_cf_trial, str_cf_result;
+@@ -215,11 +173,4 @@ static int ext_ctrl, ext_timing, ext_mode, wpower, pll_div;
+ static int boxer_sleep(void);
+ #include "cold_sleep.h"
+-#ifdef WLAB
+-#include <zaurus/dev/scoopvar.h>
+-#include "reset_sleep.h"
+-#endif
+-#include <zaurus/dev/zsspvar.h>
+-#include "panel_sleep.h"
+-static int tg_step;
+ static int
+ lab_clock_sleep(struct w100_softc *lcd, uint32_t *image)
+@@ -235,17 +186,6 @@ lab_clock_sleep(struct w100_softc *lcd, uint32_t *image)
+     sclk_before = W17_READ(0x8c);
+     if (sclk_before == -1) return EIO;
+-#ifdef WLAB
+-#ifdef W33
+-    int path=deep_active ? LINUX_ALL : CONTROL;
+-#else
+-    int path=w28_plan[w28_done].path;
+-#endif
+-    if (path!=CONTROL)
+-        return w29_cycle(lcd,path,lcd->active->buf_va,image,
+-            W100_EXTMEM_SIZE/sizeof(*image));
+-#endif
+-    if (trial == 11 || board_probe(trial)) return boxer_sleep();
+     if (trial >= 8)
+-        return w18_cold(lcd, trial == 9 || trial == 12 || trial == 13, lcd->active->buf_va, image,
++        return w18_cold(lcd, trial == 9, lcd->active->buf_va, image,
+             W100_EXTMEM_SIZE / sizeof(*image));
+     uint32_t target = str_sclk_target(sclk_before, trial);
+@@ -266,48 +206,4 @@ lab_clock_sleep(struct w100_softc *lcd, uint32_t *image)
+ #define FRAME_BYTES (640 * 480 * 2)
+ #define SCOOP(o) (*(volatile uint16_t *)(ZAURUS_SCOOP0_VBASE + (o)))
+-#ifdef W30_CF
+-#include <sys/disklabel.h>
+-static int
+-lab_slots_ok(void)
+-{
+-    uint16_t csr=SCOOP(SCOOP_CSR);
+-    return ZAURUS_ISC860 && root_device &&
+-#ifdef W32_ROOT
+-        root_device==device_find_by_xname("wd0") &&
+-#else
+-        device_is_a(root_device,"md") &&
+-#endif
+-        device_find_by_xname("wd0") && !(csr&SCP_CSR_MISSING) &&
+-        (GPIO(GPIO_GPLR0)&(1U<<C860_GPIO_SD_DETECT_PIN)) &&
+-        !(GPIO(GPIO_GPLR1)&(1U<<(C860_GPIO_SD_POWER_PIN-32)));
+-}
+-#elif defined(RAM25)
+-/* Same card-detect input as scoop_pcic_read(PXAPCIC_CARD_STATUS).
+- * The bridge kernel has no CF disk attached. Never infer removal from
+- * absence of wd0 or from a failed read of the entire register. */
+-static int
+-sd_slot_state(void)
+-{
+-    if (!ZAURUS_ISC860 || !root_device || !device_is_a(root_device,"md") ||
+-        device_find_by_xname("wd0") || device_find_by_xname("wdc0")) return -1;
+-    uint16_t status = SCOOP(SCOOP_CSR);
+-    if (status == 0xffff) return -1;
+-    return (status & SCP_CSR_MISSING) ? 1 : 0;
+-}
+-static int
+-read_slot(SYSCTLFN_ARGS)
+-{
+-    struct sysctlnode node = *rnode;
+-    int value = sd_slot_state();
+-    node.sysctl_data = &value;
+-    return sysctl_lookup(SYSCTLFN_CALL(&node));
+-}
+-#endif
+-#ifdef RAM26
+-#include "w26_control.h"
+-#endif
+-#if defined(RAM28) && !defined(W30_CF)
+-static int lab_slots_ok(void) { return sd_slot_state()==1 && w26_state()==0; }
+-#endif
+ static const unsigned scoop_regs[] = {
+     SCOOP_MCR, SCOOP_GPWR, SCOOP_GPCR, SCOOP_CPR, SCOOP_CCR, SCOOP_IMR
+@@ -376,8 +272,4 @@ boxer_sleep(void)
+     if (trial == 3)
+         SCOOP(SCOOP_GPWR) = str_audio_sleep(scoop_before, scoop_dir);
+-    if (board_probe(trial)) {
+-        uint16_t goal=board_pullup(trial,scoop_before,scoop_dir);
+-        if (goal!=scoop_before) SCOOP(SCOOP_GPWR)=goal;
+-    }
+     scoop_sleep = SCOOP(SCOOP_GPWR);
+ #endif
+@@ -389,5 +281,6 @@ boxer_sleep(void)
+     PM(POWMAN_PFER) = edges;
+     PM(POWMAN_PWER) = edges | (1U << 31);
+-    /* Record the socket configuration before any experimental power cut. */
++    /* Corgi OPDE stops the 13 MHz oscillator in sleep. Keep the root
++     * socket powered and record the actual configuration for diagnostics. */
+     cf_cpr = SCOOP(SCOOP_CPR);
+     sleep_cken = enable;
+@@ -395,16 +288,4 @@ boxer_sleep(void)
+     PM(POWMAN_PCFR) = cfg | POWMAN_FP | POWMAN_FS |
+         (str_deep_profile >= 1 ? POWMAN_OPDE : 0);
+-#ifdef RAM24
+-    if (sharp_bus(w24_id))
+-        PM(POWMAN_PCFR) &= ~(POWMAN_FP | POWMAN_FS);
+-#endif
+-#ifdef W33
+-    w28_before=refresh;
+-    if (deep_active) PM(POWMAN_PCFR) &= ~(POWMAN_FP | POWMAN_FS);
+-#elif defined(RAM28)
+-    w28_before=refresh;
+-    if (w28_bus(w28_done+1))
+-        PM(POWMAN_PCFR) &= ~(POWMAN_FP | POWMAN_FS);
+-#endif
+     sleep_pcfr = PM(POWMAN_PCFR);
+     armed_seconds = interval;
+@@ -425,54 +306,5 @@ boxer_sleep(void)
+     if (target != enable) CLK(CLKMAN_CKEN) = target;
+     sleep_cken = CLK(CLKMAN_CKEN);
+-    uint32_t dir_target=board_strobes(trial,pins[2]);
+-    if (dir_target!=pins[2]) GPIO(GPIO_GPDR2)=dir_target;
+-    dir2_sleep=GPIO(GPIO_GPDR2);
+-#if defined(RAM24) || defined(W31_CF)
+-#ifdef W33
+-    const bool wants_cut=deep_active;
+-    /* In the conservative profile keep the original PCFR clock bits. */
+-    const unsigned expected_pcfr=deep_active ? 1 : (cfg | POWMAN_FP | POWMAN_FS |
+-        (str_deep_profile >= 1 ? POWMAN_OPDE : 0));
+-#elif defined(W31_CF)
+-    const bool wants_cut=w28_bus(w28_done+1), sharp=wants_cut;
+-#else
+-    const bool wants_cut=cut_cf(w24_id), sharp=sharp_bus(w24_id);
+-#endif
+-#ifndef W33
+-    const unsigned expected_pcfr=sharp?1:7;
+-#endif
+-    /* Only touch the socket after wd_suspend and the queue freeze. */
+-    const unsigned supply=SCP_CPR_PWR|SCP_CPR_3V|SCP_CPR_5V;
+-    bool cut=false;
+-    if (!cf_held || (wants_cut && (gpio1_sleep&2)) || (SCOOP(SCOOP_CSR)&SCP_CSR_MISSING) ||
+-        (cf_cpr & supply)!=(SCP_CPR_PWR|SCP_CPR_5V) ||
+-        SCOOP(SCOOP_CCR)!=0 || (unsigned)sleep_pcfr!=expected_pcfr) {
+-        blocked=33;
+-        error=EIO;
+-    } else if (wants_cut) {
+-#ifdef W31_CF
+-        w31_cut=1;
+-#endif
+-        cut=true;
+-        SCOOP(SCOOP_CPR)=cf_cpr & ~supply;
+-    }
+-    w24_cpr=SCOOP(SCOOP_CPR);
+-    if (w24_cpr!=(cut ? (cf_cpr & ~supply) : (unsigned)cf_cpr)) {
+-        blocked=34;
+-        error=EIO;
+-    }
+-    if (error) { /* veto */ } else
+-#endif
+-#ifdef RAM28
+-    if (sleep_pcfr!=(w28_bus(w28_done+1)?1:7) || (gpio1_sleep&2)) {
+-        blocked=39;
+-        error=EIO;
+-    } else
+-#endif
+-    if (board_probe(trial) && ((uint32_t)dir2_sleep!=dir_target ||
+-        scoop_sleep!=board_pullup(trial,scoop_before,scoop_dir))) {
+-        blocked=31;
+-        error=EIO;
+-    } else if ((uint32_t)sleep_cken != target) {
++    if ((uint32_t)sleep_cken != target) {
+         blocked = 25;
+         error = EIO;
+@@ -488,8 +320,4 @@ boxer_sleep(void)
+ #endif
+     MEM(MEMCTL_MDREFR) = refresh;
+-#if defined(RAM28) || defined(W33)
+-    w28_after=MEM(MEMCTL_MDREFR);
+-    if (w28_after!=w28_before) { blocked=38; error=EIO; }
+-#endif
+     for (unsigned i = 0; i < __arraycount(timing); i++)
+         MEM(timing[i]) = timings[i];
+@@ -509,37 +337,10 @@ boxer_sleep(void)
+     PM(POWMAN_PCFR) = cfg;
+     PM(POWMAN_PSSR) = POWMAN_PH | POWMAN_RDH;
+-#if defined(RAM24) || defined(W31_CF)
+-    if (cut && (error || RTC(RTC_RCNR)-start<2)) delay(400000);
+-#endif
+     for (unsigned i = 0; i < __arraycount(saved); i++)
+         if (SCOOP(scoop_regs[i]) != saved[i])
+             SCOOP(scoop_regs[i]) = saved[i];
+ #ifdef STR_W100_PAGES
+-#if defined(RAM24) || defined(W31_CF)
+-    /* CPR has been restored from the saved register, never select a
+-     * different voltage. Follow pxapcic_socket_enable reset timings. */
+-    if (cut) {
+-        delay(320000);
+-        SCOOP(SCOOP_CCR)=SCP_CCR_RESET;
+-        delay(3010);
+-        SCOOP(SCOOP_CCR)=0;
+-        delay(20000);
+-        for (int i=0;i<10000;i++) {
+-            unsigned csr=SCOOP(SCOOP_CSR);
+-            if ((csr & (SCP_CSR_READY|SCP_CSR_MISSING))==SCP_CSR_READY) { w24_ready=1; break; }
+-            delay(500);
+-        }
+-        if (!w24_ready) { blocked=35; error=EIO; }
+-    }
+-#endif
+-    dir2_after = GPIO(GPIO_GPDR2);
+-    scoop_after = SCOOP(SCOOP_GPWR);
+-    if (board_probe(trial) && ((uint32_t)dir2_after!=pins[2] || scoop_after!=scoop_before)) {
+-        blocked=32;
+-        error=EIO;
+-    }
+     cpr_after = SCOOP(SCOOP_CPR);
+     if (lab_active && cpr_after != cf_cpr) { blocked = 26; error = EIO; }
+-#ifndef RAM25
+     /* CF is quiescent. Drop only its stale edge and re-arm GPIO17. */
+     const uint32_t cf_bit = 1U << C860_CF0_IRQ;
+@@ -548,5 +349,4 @@ boxer_sleep(void)
+     GPIO(GPIO_GFER0) |= cf_bit;
+     cf_irq = !!(GPIO(GPIO_GPLR0) & cf_bit);
+-#endif
+ #endif
+     elapsed = RTC(RTC_RCNR) - start;
+@@ -564,14 +364,4 @@ boxer_sleep(void)
+ #endif
+
+-#ifdef W32_ROOT
+-/* Never resume a mounted filesystem on an unresponsive socket. */
+-static void
+-w32_stop(void)
+-{
+-    zaurus_c860_poweroff();
+-    for (;;) delay(100000);
+-}
+-#endif
+-
+ static int
+ cycle(int mode)
+@@ -592,5 +382,5 @@ cycle(int mode)
+     bool saved_pages = false;
+     device_t display = device_find_by_xname("w100lcd0");
+-    if (lab_active && trial >= 8 && !board_probe(trial)) {
++    if (lab_active && trial >= 8) {
+         if (!display || ((struct w100_softc *)device_private(display))->qvga) {
+             blocked = 10;
+@@ -614,27 +404,5 @@ cycle(int mode)
+ #ifdef STR_W100_PAGES
+         if (lab_active && preflight_adc < 195) { blocked = 23; return EBUSY; }
+-#ifdef RAM25
+-        /* Independent SD reference. Preserve SD power and the MMC clock.
+-         * Never use a CF-root resume path in this build. */
+-#ifdef RAM26
+-        int sd=w26_state();
+-        if (sd_slot_state()!=1 || (w26_empty ? sd!=0 : (sd&3)!=3)) {
+-            blocked=37;
+-            return EBUSY;
+-        }
+-#else
+-        if (sd_slot_state()!=1 || !device_find_by_xname("ld0") ||
+-            (GPIO(GPIO_GPLR0)&(1U<<C860_GPIO_SD_DETECT_PIN)) ||
+-            !(GPIO(GPIO_GPLR1)&(1U<<(C860_GPIO_SD_POWER_PIN-32)))) {
+-            blocked=37;
+-            return EBUSY;
+-        }
+-#endif
+-#else
+-#ifdef W30_CF
+-        if (!lab_slots_ok()) { blocked=37; return EBUSY; }
+-#endif
+         blocked = cf_prepare();
+-#endif
+         if (blocked) return EIO;
+ #endif
+@@ -684,15 +452,4 @@ cycle(int mode)
+             lcd = device_private(d);
+ #ifdef STR_W100_PAGES
+-            /* Do not touch write-only panel rails with unknown scanout. */
+-            if (lab_active && (trial == 11 || trial == 12 || trial == 13)) {
+-                uint32_t graph = W17_READ(0x414);
+-                if (W17_READ(0) != 0x57411002U || lcd->qvga ||
+-                    !device_find_by_xname("zssp0") || graph == ~0U ||
+-                    !(graph & (1U << 11)) || W17_READ(0x190) != 0x9fff8000U) {
+-                    blocked = 21;
+-                    error = EINVAL;
+-                    goto unwind;
+-                }
+-            }
+             /* Drain in-flight 2D work before saving either display mode. */
+             error = wb_sleep_idle(lcd);
+@@ -710,22 +467,4 @@ cycle(int mode)
+         if (mode == 3 && device_is_a(d, "wd")) {
+             struct wd_softc *wd = device_private(d);
+-#if defined(RAM24) || defined(W30_CF)
+-            struct disk *dk=&wd->sc_dksc.sc_dkdev;
+-            mutex_enter(&dk->dk_openlock);
+-#ifdef W32_ROOT
+-            /* Only the root FFS and exchange FAT partitions may be open. */
+-            bool safe=frozen && root_device==d && dk->dk_copenmask==0 &&
+-                dk->dk_bopenmask==((1<<0)|(1<<4));
+-#else
+-            bool safe=dk->dk_bopenmask==0 && dk->dk_copenmask==(1<<RAW_PART);
+-            safe=safe && root_device && device_is_a(root_device,"md");
+-#endif
+-            mutex_exit(&dk->dk_openlock);
+-            if (!safe) {
+-                blocked=36;
+-                error=EBUSY;
+-                goto unwind;
+-            }
+-#endif
+             root_ch = wd->drvp->chnl_softc;
+             blocked = cf_wait_idle(root_ch, 1, 0);
+@@ -775,18 +514,8 @@ cycle(int mode)
+                 copied = true;
+ #ifdef STR_W100_PAGES
+-                if (trial == 1 || trial == 5 || trial == 6 || (trial >= 8 && !board_probe(trial))) {
+-                    if (trial == 11 || trial == 12 || trial == 13) {
+-                        tg_off(vram, FRAME_BYTES / 4);
+-                        tg_step = 1;
+-                    }
++                if (trial == 1 || trial == 5 || trial == 6 || trial >= 8) {
+                     error = wb_sleep_graph(lcd, &panel_before, &panel_sleep, 0);
+                     if (!error) error = lab_active ? lab_clock_sleep(lcd, frame) : boxer_sleep();
+                     else blocked = 21;
+-                    /* Also undo the white scanout on a veto before RAM sleep. */
+-                    if (tg_step && (trial == 11 || cold_step < 2)) {
+-                        for (unsigned i = 0; i < FRAME_BYTES / 4; i++)
+-                            vram[i] = frame[i];
+-                        cpu_drain_writebuf();
+-                    }
+                     if (panel_before != -1 &&
+                         wb_sleep_graph(lcd, &panel_before, &panel_after, 1)) {
+@@ -794,14 +523,4 @@ cycle(int mode)
+                         blocked = 21;
+                     }
+-#ifdef WLAB
+-                    if (!error && w29_stage==8 && w29_scan(lcd)) {
+-                        blocked=40;
+-                        error=EIO;
+-                    }
+-#endif
+-                    if (tg_step) {
+-                        tg_on();
+-                        tg_step = 2;
+-                    }
+                 } else if (lab_active) error = lab_clock_sleep(lcd, frame);
+                 else
+@@ -837,12 +556,6 @@ cycle(int mode)
+ #endif
+         }
+-#ifdef WLAB
+-        if (!w29_awake)
+-#endif
+         if (!error && str_context[31] != (mode == 3)) error = EIO;
+         if (error) failed_phase = phase;
+-#ifdef WLAB
+-        if (!w29_awake)
+-#endif
+         if (mode == 3) resumed = str_context[31] == 1;
+         phase = 4;
+@@ -854,12 +567,5 @@ unwind:
+     while (n) {
+         device_t dev = devices[--n];
+-#ifdef W32_ROOT
+-        if (w31_cut && device_is_a(dev,"wd") &&
+-            (!w24_ready || cpr_after!=cf_cpr || !cf_held)) w32_stop();
+-#endif
+         if (!pmf_device_resume(dev, PMF_Q_NONE)) {
+-#ifdef W32_ROOT
+-            if (w31_cut && device_is_a(dev,"wd")) w32_stop();
+-#endif
+ #ifdef STR_W100_PAGES
+             cf_release();
+@@ -871,14 +577,7 @@ unwind:
+ #ifdef STR_BOXER
+ #ifdef STR_W100_PAGES
+-        bool probe_drive=resumed;
+-#ifdef W31_CF
+-        if (w31_cut) probe_drive=w24_ready && cpr_after==cf_cpr;
+-#endif
+-        if (mode == 3 && probe_drive && device_is_a(dev, "wd")) {
++        if (mode == 3 && resumed && device_is_a(dev, "wd")) {
+             int drive_error = cf_recover(dev);
+             if (drive_error) {
+-#ifdef W32_ROOT
+-                if (w31_cut) w32_stop();
+-#endif
+                 blocked = drive_error;
+                 failed_phase = 4;
+@@ -936,7 +635,4 @@ unwind:
+         tc_setclock(&ts);
+     }
+-#ifdef WLAB
+-    if (!w29_awake)
+-#endif
+     if (!error && mode == 3) cycles++;
+     return error;
+@@ -954,43 +650,4 @@ request(SYSCTLFN_ARGS)
+     const int lab = strcmp(rnode->sysctl_name, "lab_request") == 0;
+     const int automatic = strcmp(rnode->sysctl_name, "auto_request") == 0;
+-#ifdef RAM24
+-    if (!lab || curproc->p_pid!=1 || str_deep_profile!=2 || cf_mode!=1 ||
+-        !w24_valid(mode/1000,mode%1000,w24_ok)) return EINVAL;
+-    w24_id=mode/1000;
+-    w24_ok=0;
+-    w24_cpr=-1;
+-    w24_ready=0;
+-    mode=(mode%1000)*10+(w24_id==STANDBY ? 2 : 0);
+-#endif
+-#ifdef RAM28
+-#ifdef W32_ROOT
+-    if (strcmp(curproc->p_comm,"power_lab")) return EPERM;
+-#else
+-    if (curproc->p_pid!=1) return EPERM;
+-#endif
+-    if (!lab || str_deep_profile!=2 || cf_mode!=1 ||
+-        (unsigned)w28_done>=W28_COUNT || mode!=w28_plan[w28_done].token)
+-        return EINVAL;
+-#ifndef W30_CF
+-    w26_empty=1;
+-#endif
+-    mode=w28_plan[w28_done].code;
+-#elif defined(RAM26)
+-    if (!lab || curproc->p_pid!=1 || str_deep_profile!=2 ||
+-        (mode!=100 && mode!=6000 && mode!=101 && mode!=6001)) return EINVAL;
+-#ifdef RAM27
+-    if (mode!=101 && mode!=6001) return EINVAL;
+-#endif
+-    w26_empty=mode%10;
+-    if (mode>=6000 && w26_qualified!=w26_empty) return EAGAIN;
+-    mode-=w26_empty;
+-#elif defined(RAM25)
+-    if (!lab || curproc->p_pid!=1 || str_deep_profile!=2 ||
+-        (mode!=100 && mode!=6000)) return EINVAL;
+-#endif
+-#ifdef W33
+-    /* Refuse lab tokens, including stale W32 jobs. */
+-    if (lab || (!automatic && mode>4)) return EINVAL;
+-#endif
+     if (automatic && (mode < 10 || mode > 3600)) return EINVAL;
+     if (!lab && !automatic && (mode < 1 || mode > 7)) return EINVAL;
+@@ -1031,26 +688,8 @@ request(SYSCTLFN_ARGS)
+         return error;
+     }
+-#ifdef WLAB
+-#ifdef W31_CF
+-    w24_cpr=-1;
+-    w24_ready=w31_cut=0;
+-#endif
+-#ifdef W33
+-    deep_active=daily_deep(mode,str_deep_profile,cf_mode,str_cf_errors,str_cf_lost,cf_failures);
+-    if (deep_active) {
+-        interval=daily_interval(interval,deep_verified);
+-        choice=13;
+-        lab_active=1;
+-    }
+-#else
+-    w29_awake=w28_plan[w28_done].path==RESET_ONLY;
+-#endif
+-    w29_stage=w29_defaults=0;
+-    w29_reset_pitch=-1;
+-#endif
+     trial = choice;
+     if (trial) mode = 3;
+     cold_config = -1;
+-    tg_step = cold_step = 0;
++    cold_step = 0;
+     ram_sleep = ram_after = pll_sleep = pll_after = -1;
+     freq_before = freq_after = vram_errors = -1;
+@@ -1059,5 +698,4 @@ request(SYSCTLFN_ARGS)
+     ext_ctrl = ext_timing = ext_mode = wpower = pll_div = -1;
+     dir0 = dir1 = dir2 = level0 = level1 = level2 = -1;
+-    dir2_sleep = dir2_after = scoop_after = -1;
+     gpio0_sleep = gpio1_sleep = gpio2_sleep = -1;
+     str_cf_result = panel_before = panel_sleep = panel_after = -1;
+@@ -1070,18 +708,4 @@ request(SYSCTLFN_ARGS)
+     error = cycle(mode);
+ #ifdef STR_W100_PAGES
+-#ifdef W33
+-    if (deep_active) {
+-        if (!error && (!resumed || !w31_cut || !w24_ready || !cf_ready ||
+-            w24_cpr!=(cf_cpr & ~0x83) || cpr_after!=cf_cpr || sleep_pcfr!=1 ||
+-            w29_stage!=8 || tg_step!=2 || vram_errors || !lab_slots_ok())) {
+-            blocked=39;
+-            error=EIO;
+-        }
+-        if (error) deep_verified=0;
+-        else if (wake==0x80000000U && elapsed>=armed_seconds) deep_verified=1;
+-        interval=saved_interval;
+-        lab_active=0;
+-    }
+-#endif
+     if (lab || automatic) {
+         interval = saved_interval;
+@@ -1090,11 +714,7 @@ request(SYSCTLFN_ARGS)
+     if (trial) trial_ok = !error && resumed && wake == 0x80000000U &&
+         elapsed >= armed_seconds ? trial : 0;
+-#ifdef W33
+-    /* Avoid waking the console on each unattended RTC cycle. */
+-    if (mode == 3 && (blocked >= 11 && blocked <= 20)) cf_failures++;
+-#else
+     if (mode == 3 && (resumed || (blocked >= 11 && blocked <= 20))) {
+         if (blocked >= 11 && blocked <= 20) cf_failures++;
+-        printf("W23 CF attempt=%d resumed=%d phase=%d blocker=%d mode=%d "
++        printf("W21 CF attempt=%d resumed=%d phase=%d blocker=%d mode=%d "
+             "tries=%d first=%d ms=%d opt=%x/%x/%x irq=%d status=%x "
+             "identify=%d failures=%d retries=%u lost=%u rescued=%u polled=%u pre=%d/%d/%d/%x post=%d/%d/%d/%x\n",
+@@ -1105,5 +725,4 @@ request(SYSCTLFN_ARGS)
+             cf_post_ticks, cf_post_kind, cf_post_left, cf_post_flags);
+     }
+-#endif
+ #endif
+     KERNEL_UNLOCK_ONE(NULL);
+@@ -1115,44 +734,4 @@ request(SYSCTLFN_ARGS)
+ #endif
+     }
+-#ifdef RAM24
+-    if (!error && resumed && cf_ready && wake==0x80000000U &&
+-        elapsed>=armed_seconds && armed_seconds==10) w24_ok=w24_id;
+-#endif
+-#ifdef RAM26
+-    w26_qualified=(!error && resumed && wake==0x80000000U &&
+-        elapsed>=armed_seconds) ? w26_empty : -1;
+-#endif
+-#ifdef RAM28
+-    const struct w28_step *step28=&w28_plan[w28_done];
+-#ifdef WLAB
+-    if (w29_awake) {
+-        if (!error && !resumed && !armed_seconds && !wake && !elapsed &&
+-            w29_stage==8 && !vram_errors && tg_step==2 &&
+-            lab_slots_ok()) {
+-            w28_done++;
+-            scoop_led_set(SCOOP_LED_GREEN,1);
+-            delay(300000);
+-            scoop_led_set(SCOOP_LED_GREEN,0);
+-        } else if (!error) { blocked=39; error=EIO; }
+-    } else
+-#endif
+-    if (!error &&
+-#ifdef W30_CF
+-#ifdef W31_CF
+-        w31_cut==w28_bus(step28->token) &&
+-        (!w31_cut || (w24_ready && w24_cpr==(cf_cpr & ~0x83))) &&
+-#endif
+-        resumed && cf_ready && wake==0x80000000U && elapsed>=armed_seconds &&
+-        (cf_cpr&0x83)==0x82 && cpr_after==cf_cpr &&
+-#else
+-        w26_qualified==1 &&
+-#endif
+-        trial==step28->trial &&
+-        armed_seconds==step28->seconds && elapsed<=armed_seconds+5 &&
+-        sleep_pcfr==(w28_bus(step28->token)?1:7) &&
+-        lab_slots_ok() && !(gpio1_sleep&2))
+-        w28_done++;
+-    else if (!error) { blocked=39; error=EIO; }
+-#endif
+     result = error;
+     phase = 0;
+@@ -1194,7 +773,4 @@ set_profile(SYSCTLFN_ARGS)
+     if (atomic_cas_uint(&busy, 0, 1)) return EBUSY;
+     if (choice != str_deep_profile) {
+-#ifdef W33
+-        deep_verified=0;
+-#endif
+ #ifdef STR_W100_PAGES
+         trial_ok = 0;
+@@ -1236,35 +812,6 @@ SYSCTL_SETUP(sysctl_str_setup, "Experimental Zaurus sleep")
+     CTLTYPE_INT, #x, NULL, NULL, 0, &x, 0, CTL_CREATE, CTL_EOL)
+ #ifdef STR_W100_PAGES
+-#ifdef RAM24
+-    STAT(w24_id); STAT(w24_ok); STAT(w24_cpr); STAT(w24_ready);
+-#endif
+-#ifdef RAM25
+-    sysctl_createv(clog, 0, &node, NULL, CTLFLAG_READONLY, CTLTYPE_INT,
+-        "cf_empty", SYSCTL_DESCR("SCOOP CF absent and RAM system ready"),
+-        read_slot, 0, NULL, sizeof(int), CTL_CREATE, CTL_EOL);
+-#endif
+-#ifdef RAM26
+-    sysctl_createv(clog, 0, &node, NULL, CTLFLAG_READWRITE, CTLTYPE_INT,
+-        "sd_control", SYSCTL_DESCR("Read slot flags or request MMC recovery"),
+-        sd_control, 0, NULL, sizeof(int), CTL_CREATE, CTL_EOL);
+-#endif
+-#if defined(RAM28) || defined(W33)
+-#ifdef WLAB
+-#ifdef W31_CF
+-    STAT(w24_cpr); STAT(w24_ready); STAT(w31_cut);
+-#endif
+-    STAT(w29_stage); STAT(w29_resets); STAT(w29_defaults); STAT(w29_reset_pitch);
+-    STAT(w29_base); STAT(w29_pin); STAT(w29_pitch); STAT(w29_map); STAT(w29_graph);
+-    STAT(w29_intf); STAT(w29_cpu); STAT(w29_io); STAT(w29_perf); STAT(w29_bist);
+-#endif
+-#ifdef W33
+-    STAT(deep_active); STAT(deep_verified);
+-#else
+-    STAT(w28_done);
+-#endif
+-    STAT(w28_before); STAT(w28_after);
+-#endif
+     STAT(lab_version); STAT(lab_revision); STAT(cold_config);
+-    STAT(tg_step); STAT(cold_step); STAT(ram_sleep); STAT(ram_after);
++    STAT(cold_step); STAT(ram_sleep); STAT(ram_after);
+     STAT(pll_sleep); STAT(pll_after); STAT(freq_before); STAT(freq_after); STAT(vram_errors);
+     STAT(cken_before); STAT(cken_after); STAT(cpr_after);
+@@ -1276,9 +823,8 @@ SYSCTL_SETUP(sysctl_str_setup, "Experimental Zaurus sleep")
+         request, 0, NULL, sizeof(int), CTL_CREATE, CTL_EOL);
+     sysctl_createv(clog, 0, &node, NULL, CTLFLAG_READWRITE, CTLTYPE_INT,
+-        "lab_request", SYSCTL_DESCR("One lab sleep, including 54xxx to 56xxx board trials"),
++        "lab_request", SYSCTL_DESCR("One W20 sleep, seconds * 10 + ID or 10000 + seconds for VRAM + PXA"),
+         request, 0, NULL, sizeof(int), CTL_CREATE, CTL_EOL);
+     STAT(trial); STAT(trial_ok); STAT(panel_before); STAT(panel_sleep); STAT(panel_after);
+     STAT(scoop_before); STAT(scoop_sleep); STAT(scoop_dir); STAT(str_cf_result);
+-    STAT(dir2_sleep); STAT(dir2_after); STAT(scoop_after);
+     STAT(gpio0_sleep); STAT(gpio1_sleep); STAT(gpio2_sleep);
+     STAT(qvga_restores);

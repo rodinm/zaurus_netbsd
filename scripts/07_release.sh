@@ -25,7 +25,8 @@ VERSION="${VERSION:-$(date +%Y%m%d)}"
 IMG="${ROOT_DIR}/images/zaurus_cf_public.img"
 ROOTFS="${ROOT_DIR}/build/public/rootfs"
 FAT="${ROOT_DIR}/build/public/fat"
-KERNEL="${ROOT_DIR}/build/kernels/netbsd-ZAURUS_C860"
+KERNEL="${ROOT_DIR}/build/str/netbsd-ZAURUS_C860_STR_W100_W33"
+RESCUE="${ROOT_DIR}/build/kernels/netbsd-ZAURUS_C860"
 case "$VERSION" in
     [a-zA-Z0-9]*) ;;
     *) echo "VERSION must start with a letter or digit" >&2; exit 1 ;;
@@ -39,6 +40,7 @@ if [ -n "$(git -C "${ROOT_DIR}" status --porcelain)" ]; then
     echo "Commit or set aside changes before packaging HEAD" >&2
     exit 1
 fi
+cd "$ROOT_DIR"
 REV=$(git -C "$ROOT_DIR" rev-parse HEAD)
 
 for f in "${IMG}" "${KERNEL}"; do
@@ -93,8 +95,10 @@ if bad:
 print("ok: no game data")
 EOF
 
-cmp "$KERNEL" "$ROOTFS/netbsd"
-cmp "$KERNEL" "$FAT/netbsd"
+cmp "$RESCUE" "$ROOTFS/netbsd"
+cmp "$RESCUE" "$FAT/netbsd"
+cmp "$KERNEL" "$FAT/netbsd.w33"
+python3 tests/public_boot.py
 mkdir -p "$ROOT_DIR/build/release"
 WORK=$(mktemp -d "$ROOT_DIR/build/release/.candidate.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -106,7 +110,7 @@ make -C "$ROOT_DIR" test-policy test-transfers test-power test PROFILE=public
 
 # --- 2. image and kernel ---------------------------------------------------------
 echo "=== Compressing the image (xz) ==="
-xz -T0 -9 -c "${IMG}" > "${OUT}/reTTYx-Z860-${VERSION}.img.xz"
+xz -T2 -7 -c "${IMG}" > "${OUT}/reTTYx-Z860-${VERSION}.img.xz"
 gzip -9 -c "${KERNEL}" > "${OUT}/netbsd-ZAURUS_C860-${VERSION}.gz"
 
 # --- 3. sources --------------------------------------------------------------------
@@ -115,6 +119,11 @@ SRC_WORK="$WORK/sources"
 NAME="reTTYx-Z860-${VERSION}"
 mkdir -p "${SRC_WORK}/${NAME}/upstream"
 git -C "${ROOT_DIR}" archive --format=tar --prefix="${NAME}/" "$REV" | tar -x -C "${SRC_WORK}"
+cp "${ROOT_DIR}/build/native/vterm.tgz" "${SRC_WORK}/${NAME}/upstream/libvterm-0.3.3.tar.gz"
+mkdir -p "${SRC_WORK}/${NAME}/upstream/wsfb"
+while read -r hash file; do
+    cp "${ROOT_DIR}/build/w100/xsrc/$file" "${SRC_WORK}/${NAME}/upstream/wsfb/"
+done < "${ROOT_DIR}/experimental/w100/x11/SHA256"
 cp "${ROOT_DIR}/build/mc/lite.tar.gz" "${SRC_WORK}/${NAME}/upstream/libxmp-lite-4.6.2.tar.gz"
 cp "${ROOT_DIR}"/downloads/libs/*.tar.gz "${SRC_WORK}/${NAME}/upstream/"
 DOOMGENERIC_COMMIT=$(git -C "${ROOT_DIR}/third_party/doomgeneric" rev-parse --short HEAD)
@@ -148,7 +157,7 @@ Built from ${REV} of the repository.
 | File | What it is |
 |---|---|
 | \`reTTYx-Z860-${VERSION}.img.xz\` | the CF card image, ${IMG_MB} MiB unpacked: for a card of 2 GB or more, grows to the whole card at first boot |
-| \`netbsd-ZAURUS_C860-${VERSION}.gz\` | the C860 kernel alone (the image has it as \`/netbsd\` and on the FAT) |
+| \`netbsd-ZAURUS_C860-${VERSION}.gz\` | W33 kernel from the FAT partition (netbsd.w33). Keep /netbsd for recovery |
 | \`${NAME}-sources.tar.gz\` | the sources: this repository and the upstream code the image is built from |
 | \`SHA256SUMS\` | checksums: \`shasum -a 256 -c SHA256SUMS\` |
 
@@ -161,6 +170,7 @@ Booting from the Sharp firmware, what works on the real device and what only in
 QEMU: README.md of the repository. The user guide is GUIDE_EN.md on the card's FAT
 partition. Licences: LICENSE.txt and THIRD_PARTY.md there.
 EOF
+cat "$ROOT_DIR/docs/RELEASE-W33.md" >> "$OUT/RELEASE_NOTES.md"
 (cd "${OUT}" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
 
 (cd "$OUT" && shasum -a 256 -c SHA256SUMS)

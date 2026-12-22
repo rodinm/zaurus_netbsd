@@ -5,6 +5,8 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <errno.h>
+#include <time.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +50,57 @@ struct gv_display {
 };
 static struct gv_display *gv;
 static int gv_failed,gv_registered;
+
+/* Frame intervals, including rendering and pacing. Keep the histogram in
+ * RAM and emit a single summary on exit, never per-frame CF writes. */
+static struct {
+    uint64_t last, elapsed;
+    unsigned samples, bins[501], gaps;
+    int started;
+    const char *path;
+} gv_stats;
+
+static inline void gv_report(void)
+{
+    unsigned p95=0, sum=0;
+    char line[100];
+    const char *fd=getenv("RETTYX_STATS_FD");
+    if (!gv_stats.samples || !gv_stats.elapsed) return;
+    while (p95<500) {
+        sum+=gv_stats.bins[p95];
+        if (sum*100ULL>=95ULL*gv_stats.samples) break;
+        p95++;
+    }
+    snprintf(line,sizeof(line),"%s  %.1f FPS  avg %.1f ms  p95 %u ms",
+        gv_stats.path,gv_stats.samples*1000000.0/gv_stats.elapsed,
+        gv_stats.elapsed/(1000.0*gv_stats.samples),p95);
+    fprintf(stderr,"reTTYx: %s (%u intervals, %u gaps)\n",
+        line,gv_stats.samples,gv_stats.gaps);
+    if (fd && atoi(fd)>2) (void)write(atoi(fd),line,strlen(line));
+}
+
+static inline void gv_frame(const char *fallback)
+{
+    struct timespec ts;
+    uint64_t now,dt;
+    if (!gv_stats.started) {
+        gv_stats.started=1;
+        atexit(gv_report);
+    }
+    gv_stats.path=gv ? (gv->page[1] ? "QVGA x2" : "QVGA") : fallback;
+    if (clock_gettime(CLOCK_MONOTONIC,&ts)) return;
+    now=(uint64_t)ts.tv_sec*1000000+ts.tv_nsec/1000;
+    dt=now-gv_stats.last;
+    if (gv_stats.last) {
+        if (dt>500000) gv_stats.gaps++;
+        else {
+            gv_stats.elapsed+=dt;
+            gv_stats.samples++;
+            gv_stats.bins[(dt+500)/1000]++;
+        }
+    }
+    gv_stats.last=now;
+}
 
 static inline void gv_stop(void)
 {

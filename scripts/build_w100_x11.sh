@@ -30,7 +30,8 @@ scripts/cross-cc.sh -O2 -Wall -Werror tests/w100_xclient.c -o "$out/xcheck" -lX1
 # Separate module path for a trial X server. Do not replace the bundled wsfb.
 mkdir -p "$out/x11/drivers"
 cp "$out/wsfb_drv.so" "$out/x11/drivers/"
-if [[ -f build/rootfs/etc/X11/xorg.conf.c860 ]]; then
+config=${1:-build/rootfs/etc/X11/xorg.conf.c860}
+if [[ -f $config ]]; then
     awk '{print} /Driver[[:space:]]+"wsfb"/ {print "    Option \"ShadowFB\" \"false\""}' \
-        build/rootfs/etc/X11/xorg.conf.c860 > "$out/x11/xorg.conf.w100"
+        "$config" > "$out/x11/xorg.conf.w100"
 fi

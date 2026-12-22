@@ -9,13 +9,19 @@
 
 #include <stdint.h>
 #include "locale_ui.h"
+#include "window.h"
+#include "x11_present.h"
 #include <string.h>
 
 #define SCREEN_W 640
 #define SCREEN_H 480
+#ifdef PDA_RELEASE_CANVAS
+static uint16_t *fb, *ui_buf;
+#else
 static uint16_t fb[SCREEN_W * SCREEN_H];
 
 static uint16_t *ui_buf = fb;
+#endif
 static int ui_w = SCREEN_W, ui_h = SCREEN_H;
 
 /* Embed standard 8x16 font data */
@@ -95,6 +101,30 @@ static inline void ui_header(const char *title) {
     fill_rect(0, 46, ui_w, 2, UI_PANEL);
 }
 
+enum { WIN_NONE, WIN_MIN, WIN_CLOSE };
+static inline int window_hit(int x,int y,int width) {
+    if (y<0 || y>=46 || x>=ui_w) return WIN_NONE;
+    if (x>=ui_w-width) return WIN_CLOSE;
+    if (x>=ui_w-2*width && desktop_id()) return WIN_MIN;
+    return WIN_NONE;
+}
+
+static inline void mint_rect(int x,int y,int w,int h) {
+    fill_rect(x,y,w,h,paper ? UI_MINT : WIN_MINT);
+}
+static inline void orange_rect(int x,int y,int w,int h) {
+    fill_rect(x,y,w,h,paper ? UI_ACCENT : WIN_ORANGE);
+}
+static inline void window_control(int x,int y,int width,int glyph) {
+    fill_rect(x,y-12,width-1,24,paper ? UI_PANEL : WIN_DARK);
+    window_glyph(x+width/2,y,glyph,glyph==GLYPH_CLOSE ? orange_rect : mint_rect);
+}
+/* The complete header height stays tappable even above and below the icon. */
+static inline void window_buttons(int width) {
+    if (desktop_id()) window_control(ui_w-2*width,23,width,GLYPH_MIN);
+    window_control(ui_w-width,23,width,GLYPH_CLOSE);
+}
+
 static inline void ui_footer(int y) {
     fill_rect(0, y, ui_w, ui_h - y, UI_BAR);
     fill_rect(0, y, ui_w, 1, UI_BORDER);
@@ -122,7 +152,11 @@ static inline void ui_button(int x, int y, int w, int h, const char *label, int 
 #define PH SCREEN_W
 #include "position.h"
 
+#ifdef PDA_RELEASE_CANVAS
+static uint16_t *pfb;
+#else
 static uint16_t pfb[PW * PH];
+#endif
 static int portrait;
 static int flip;                        /* turned the other way (180 button) */
 
@@ -198,4 +232,29 @@ static inline void save_flip(void) {
     }
 }
 
+enum { SAVE_WAIT, SAVE_WRITE, SAVE_DISCARD, SAVE_CANCEL };
+static inline void save_dialog(void) {
+    int x=ui_w/2-222,y=ui_h/2-64;
+    fill_rect(x,y,444,128,UI_BAR);
+    draw_rect(x,y,444,128,2,UI_ACCENT);
+    draw_string(x+16,y+24,TR("Save changes before closing?","Сохранить изменения перед выходом?"),UI_TEXT,1);
+    ui_button(x+8,y+60,140,54,TR("S  Save","S  Сохранить"),1);
+    ui_button(x+152,y+60,140,54,TR("D  Discard","D  Не сохранять"),0);
+    ui_button(x+296,y+60,140,54,TR("N  Cancel","N  Отмена"),0);
+}
+static inline int save_choice(XEvent *e) {
+    if (e->type==KeyPress) {
+        KeySym k=XLookupKeysym(&e->xkey,0);
+        if (k=='s') return SAVE_WRITE;
+        if (k=='d') return SAVE_DISCARD;
+        if (k=='n' || k==0xff1b) return SAVE_CANCEL;
+    } else if (e->type==ButtonPress) {
+        int x=e->xbutton.x,y=e->xbutton.y;
+        if (portrait) to_portrait(x,y,&x,&y);
+        x-=ui_w/2-222; y-=ui_h/2-64;
+        if (y>=60 && y<114 && x>=8 && x<436 && (x-8)%144<140)
+            return SAVE_WRITE+(x-8)/144;
+    }
+    return SAVE_WAIT;
+}
 #endif

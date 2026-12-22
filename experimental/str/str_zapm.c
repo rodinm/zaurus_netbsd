@@ -38,9 +38,9 @@ str_power_sample(char *buf, size_t len)
 }
 
 /* hw.str.blocked codes, also used by the power dialog. */
-int str_power_block(void);
+int str_power_block(int *sample);
 int
-str_power_block(void)
+str_power_block(int *sample)
 {
     device_t dev = device_find_by_xname("zapm0");
     struct zapm_softc *sc = dev ? device_private(dev) : NULL;
@@ -50,9 +50,44 @@ str_power_block(void)
     /* RTC maintenance wakes may precede the next APM poll. Use a fresh
      * reading as well as the cached percentage (C860 no-AC 40% = 189). */
     int volt = zapm_get_battery_volt();
+    *sample = volt;
     int reason = power_reason(sc, ac, adc, ac == zapm_get_ac_state(sc));
     if (!reason && (volt < 189 || volt > 255)) reason = 6;
     mutex_exit(&sc->sc_mtx);
     return reason;
+}
+
+/* Convert the exact STR sample using the driver's discharge curve.
+ * No additional ADC read and no change to the charger state. */
+int str_sample_pct(int);
+int
+str_sample_pct(int sample)
+{
+    if (!ZAURUS_ISC860 || !zaurus_main_battery || sample <= 0 || sample >= 255)
+        return -1;
+    return zapm_battery_life(sample);
+}
+
+/* Refresh only the discharge reading. Do not run the charge state machine
+ * or advance its timers on an RTC maintenance wake. */
+int str_refresh_battery(void);
+int
+str_refresh_battery(void)
+{
+    device_t dev = device_find_by_xname("zapm0");
+    struct zapm_softc *sc = dev ? device_private(dev) : NULL;
+    if (!sc || !ZAURUS_ISC860 || !mutex_tryenter(&sc->sc_mtx)) return -1;
+    int volt = -1;
+    if (sc->sc_chg == ZAPM_CHG_OFF && zapm_get_ac_state(sc) == APM_AC_OFF) {
+        int v = zapm_get_battery_volt();
+        if (v > 0 && v < 255 && zapm_get_ac_state(sc) == APM_AC_OFF) {
+            sc->battery_volt = volt = v;
+            sc->battery_life = zapm_battery_life(v);
+            config_hook_call(CONFIG_HOOK_PMEVENT, CONFIG_HOOK_PMEVENT_BATTERY,
+                (void *)zapm_battery_state(v));
+        }
+    }
+    mutex_exit(&sc->sc_mtx);
+    return volt;
 }
 #endif

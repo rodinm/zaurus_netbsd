@@ -1,0 +1,7 @@
+dir /dev 755 0 0
+nod /dev/console 600 0 0 c 5 1
+dir /sys 755 0 0
+dir /proc 755 0 0
+file /init ../init 755 0 0
+nod /dev/ttyS0 600 0 0 c 4 64
+dir /cf 755 0 0

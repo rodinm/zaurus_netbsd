@@ -76,7 +76,7 @@ export CC ROOT_DIR OBJ_DIR
 export CFLAGS_STR="${CFLAGS[*]}"
 OBJS=()
 for src in "${SRCS[@]}"; do OBJS+=("${OBJ_DIR}/$(echo "${src#${ROOT_DIR}/third_party/}" | tr / _).o"); done
-printf '%s\n' "${SRCS[@]}" | xargs -P "${JOBS:-$(sysctl -n hw.ncpu)}" -I{} bash -c \
+printf '%s\n' "${SRCS[@]}" | xargs -P "${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}" -I{} bash -c \
     'CFLAGS=(${CFLAGS_STR}); compile "{}" >/dev/null'
 CROSS_CXX=1 "${CC}" -o "${OUT}" "${OBJS[@]}" -lSDL2 -lpthread -lm -Wl,-rpath,/usr/pkg/lib
 cp "${OUT}" "${OBJ_DIR}/fallout1-ce.unstripped"

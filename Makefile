@@ -40,7 +40,12 @@ kernels: tools
 image: qemu fetch sysroot libs kernels
 	./scripts/02_create_image.sh
 
-public: qemu fetch sysroot libs kernels
+.PHONY: kernels-public
+kernels-public: kernels
+	W21=yes bash scripts/build_str.sh C860_W100
+	W33=yes bash scripts/build_str.sh C860_W100
+
+public: qemu fetch sysroot libs kernels-public
 	PROFILE=public ./scripts/02_create_image.sh
 
 release: public
@@ -69,11 +74,43 @@ clean:
 test-stability:
 	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.stability
 
+.PHONY: test-desktop31
+test-desktop31:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.desktop31
+
 .PHONY: test-policy test-transfers
 test-policy:
 	mkdir -p build
 	$(CC) -Wall -Wextra -Werror -o build/test-policy tests/idle_policy.c
 	build/test-policy
+	$(CC) -Wall -Wextra -Werror -o build/test-battery tests/battery_display.c
+	build/test-battery
+	mkdir -p build/cf-mock/sys
+	touch build/cf-mock/sys/atomic.h
+	$(CC) -Wall -Wextra -Werror -Ibuild/cf-mock -o build/test-cf-tail tests/cf_tail.c
+	build/test-cf-tail
+	mkdir -p build/cf-mock/dev/ata
+	touch build/cf-mock/sys/timevar.h build/cf-mock/dev/ata/wdvar.h build/cf-mock/dev/ata/atareg.h
+	$(CC) -Wall -Wextra -Werror -Ibuild/cf-mock -o build/test-cf-resume tests/cf_resume.c
+	build/test-cf-resume
+	$(CC) -Wall -Wextra -Werror -DWLAB=32 -Ibuild/cf-mock -o build/test-w32-resume tests/cf_resume.c
+	build/test-w32-resume
+	$(CC) -Wall -Wextra -Werror -o build/test-sleep-probe tests/sleep_probe.c
+	build/test-sleep-probe
+	$(CC) -Wall -Wextra -Werror -DTEST_W31 -o build/test-w31 tests/sleep_probe.c
+	build/test-w31
+	$(CC) -Wall -Wextra -Werror -DTEST_W32 -o build/test-w32 tests/sleep_probe.c
+	build/test-w32
+	$(CC) -Wall -Wextra -Werror -o build/test-panel-sleep tests/panel_sleep.c
+	build/test-panel-sleep
+	$(CC) -Wall -Wextra -Werror -o build/test-panel-stage tests/panel_stage.c
+	build/test-panel-stage
+	$(CC) -Wall -Wextra -Werror -o build/test-lab-plan tests/lab_plan.c
+	build/test-lab-plan
+	$(CC) -Wall -Wextra -Werror -o build/test-cold-sleep tests/cold_sleep.c
+	build/test-cold-sleep
+	$(CC) -Wall -Wextra -Werror -o build/test-reset-sleep tests/reset_sleep.c
+	build/test-reset-sleep
 
 test-transfers:
 	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.transfers
@@ -93,6 +130,10 @@ kernels-str:
 
 test-str:
 	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.str
+
+.PHONY: test-auto-sleep
+test-auto-sleep: test-policy
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.auto_sleep
 
 .PHONY: test-str-regression
 test-str-regression:
@@ -116,7 +157,7 @@ test-pocket:
 
 .PHONY: test-str-gui
 test-str-gui:
-	ZAURUS_PROFILE=home python3 -m tests.str_gui
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.str_gui
 
 .PHONY: w100 test-w100
 w100:
@@ -165,3 +206,26 @@ test-game-video:
 	ROOTFS_DIR="$(CURDIR)/build/w100/games-test" ./scripts/build_infones.sh
 	ROOTFS_DIR="$(CURDIR)/build/w100/games-test" ./scripts/build_nes.sh
 	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.game_video
+
+.PHONY: test-w100-fallout
+test-w100-fallout: w100-sdl
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.w100_fallout
+
+.PHONY: test-power-lab
+test-power-lab: test-policy
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.power_lab
+
+.PHONY: test-power-scan
+test-power-scan: test-policy
+	LAB_SCAN=1 ZAURUS_PROFILE=$(PROFILE) python3 -m tests.power_lab
+
+.PHONY: desktop32 test-desktop32
+desktop32:
+	scripts/build_desktop32.sh
+
+test-desktop32:
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.desktop32
+
+.PHONY: test-sleep-shutdown
+test-sleep-shutdown: test-policy
+	ZAURUS_PROFILE=$(PROFILE) python3 -m tests.sleep_shutdown

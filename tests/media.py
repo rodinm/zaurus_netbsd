@@ -68,7 +68,7 @@ def exercise(vm, fd, report, output):
     shot("running", "ctrl-tab")
     shot("books", "l")
     shot("epub", "ret")
-    guest("/tmp/pen 311 56 3 311 86 3 463 23 3")
+    guest("/tmp/pen 311 56 3 311 86 3 385 23 3")
     shot("quote")
     shot("find", "f tab r y b u f ret")
     shot("dictionary", "q down ret m u s i c ret")

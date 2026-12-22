@@ -5,6 +5,8 @@
 #include <sqlite3.h>
 #include <X11/keysym.h>
 #include "ui.h"
+#include "document.h"
+#include "display_power.h"
 #include "books.h"
 #include "epub.h"
 #include "photo.h"
@@ -78,6 +80,7 @@ static int save_state(void) {
     return ok;
 }
 static void close_book(void) {
+    unlink(SESSION_DIR "/book");
     sqlite3_close(reference); reference=NULL;
     if (album) fclose(album);
     album=NULL;
@@ -114,7 +117,7 @@ static void open_book(void) {
         sqlite3_limit(reference,SQLITE_LIMIT_LENGTH,TEXT_LIMIT);
         sqlite3_exec(reference,"PRAGMA cache_size=-256; PRAGMA trusted_schema=OFF;",NULL,NULL,NULL);
         if (!lookup(0)) { close_book(); return; }
-        searching=reading=1; notice=NULL; mark=-1;
+        session_put("book",path); remember_document(path); searching=reading=1; notice=NULL; mark=-1;
         return;
     }
     if (!strcasecmp(ext,".zpg")) {
@@ -140,7 +143,7 @@ static void open_book(void) {
     }
     if (mark>=(album?pages:length)) mark=-1;
     index_page=locate(where);
-    notice=NULL; reading=1;
+    session_put("book",path); remember_document(path); notice=NULL; reading=1;
 }
 
 static void title(int x,int y,int w,const char *s,uint16_t color) {
@@ -161,8 +164,7 @@ static void render(void) {
     if (!reading) {
         if (count) cover_for_selection();
         ui_header(TR("Library","Библиотека"));
-        ui_button(ui_w-174,0,84,46,TR("Home","Домой"),0);
-        ui_button(ui_w-90,0,90,46,TR("Exit","Выход"),0);
+        window_buttons(WIN_WIDTH);
         for (int i=0;i<3;i++) ui_button(i*ui_w/3,48,ui_w/3,46,shelves[i],i==shelf);
         int v=visible(),first=selected/v*v;
         if (!count) draw_string(16,144,TR("Add TXT, FB2, EPUB, TSV or ZPG to Books","Добавьте TXT, FB2, EPUB, TSV или ZPG в Books"),UI_MUTED,1);
@@ -194,10 +196,10 @@ static void render(void) {
     } else {
         fill_rect(0,0,ui_w,46,UI_BAR);
         title(10,15,ui_w-304,*credit?credit:names[selected],UI_TEXT);
-        ui_button(ui_w-290,0,76,46,TR("Home","Домой"),0);
-        if (!album) ui_button(ui_w-212,0,82,46,TR("Quote","Цитата"),first_line>=0);
+        window_buttons(48);
+        if (!album) ui_button(ui_w-296,0,82,46,TR("Quote","Цитата"),first_line>=0);
         snprintf(buf,sizeof(buf),"%s%d / %d",mark>=0 && locate(mark)==index_page?"* ":"",index_page+1,pages);
-        draw_string(ui_w-10-cells(buf)*8,15,buf,UI_MINT,1);
+        draw_string(ui_w-102-cells(buf)*8,15,buf,UI_MINT,1);
         if (album) {
             if (fseeko(album,4+(off_t)index_page*sizeof(pixels),SEEK_SET) ||
                 fread(pixels,1,sizeof(pixels),album)!=sizeof(pixels)) notice=TR("Read error","Ошибка чтения");
@@ -230,7 +232,6 @@ static void render(void) {
 }
 
 static int command(int n) {
-    if (n==14) { if (reading) save_state(); go_home(); return 1; }
     if (n==15 && reading && !album) {
         if (first_line<0) notice=TR("Tap the first and last lines","Коснитесь первой и последней строк");
         else notice=quote()?TR("Saved in Notes","Сохранено в заметках"):TR("Select fewer lines or check storage","Выберите меньше строк или проверьте место");
@@ -269,13 +270,30 @@ static int command(int n) {
     return 1;
 }
 
-int main(int argc,char **argv) {
-    if (argc>1) home=strtoul(argv[1],NULL,10);
+static void open_document(const char *file) {
+    if (!file) return;
+    for (int i=0;i<3;i++) {
+        size_t n=strlen(shelves[i]);
+        if (strncmp(file,shelves[i],n) || file[n]!='/') continue;
+        if (reading) {
+            if (!save_state()) { notice=TR("Save failed","Ошибка записи"); return; }
+            close_book();
+        }
+        shelf=i; cover_id=-1; scan();
+        for (int j=0;j<count;j++) if (!strcmp(file+n+1,names[j])) {
+            selected=j; open_book(); return;
+        }
+        notice=TR("Book unavailable","Книга недоступна");
+        return;
+    }
+}
+
+int main(void) {
     umask(077);
     if (sqlite3_open("/var/db/pda-library.sqlite",&db)!=SQLITE_OK ||
         sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS reading(path TEXT PRIMARY KEY,pos INT,mark INT,scale INT); CREATE TABLE IF NOT EXISTS catalog(path TEXT PRIMARY KEY,title TEXT)",NULL,NULL,NULL)!=SQLITE_OK)
         return 1;
-    Display *d=display=XOpenDisplay(NULL);
+    Display *d=XOpenDisplay(NULL);
     if (!d) return 1;
     ui_preferences(); ui_font(d); load_flip(); ui_set_portrait(read_position()==POS_TABLET);
     int screen=DefaultScreen(d);
@@ -289,12 +307,39 @@ int main(int argc,char **argv) {
     XSelectInput(d,win,ExposureMask|KeyPressMask|ButtonPressMask);
     XMapRaised(d,win); XSetInputFocus(d,win,RevertToParent,CurrentTime);
     scan();
+    unlink(SESSION_DIR "/book");
+    struct display_power power;
+    watch_display_power(d,&power);
+    if (getenv("PDA_RESTORE") && !strcmp(getenv("PDA_RESTORE"),"sleep")) {
+        FILE *f=fopen(SLEEP_SESSION,"r");
+        if (f) {
+            char line[4098];
+            for (int i=0;i<4 && fgets(line,sizeof(line),f);i++)
+                if (i==3) { line[strcspn(line,"\r\n")]=0; open_document(line); }
+            fclose(f);
+        }
+    }
+    open_document(getenv("PDA_DOCUMENT"));
     for (;;) {
         render();
         if (portrait) turn_rect(0,0,SCREEN_W,SCREEN_H);
-        XPutImage(d,win,DefaultGC(d,screen),img,0,0,0,0,SCREEN_W,SCREEN_H);
+        ui_present(d,win,DefaultGC(d,screen),img, 0, 0,SCREEN_W,SCREEN_H);
         XEvent e;
         XNextEvent(d,&e);
+        if (close_requested(d,win,&e)) {
+            if (reading && !save_state()) {
+                notice=TR("Cannot save position","Ошибка записи");
+                continue;
+            }
+            if (reading) close_book();
+            break;
+        }
+        if (display_changed(d,&power,&e)) {
+            if (power.dark && reading) save_state();
+            continue;
+        }
+        char request[DOC_LEN];
+        if (receive_document(d,win,&e,request)) { open_document(request); continue; }
         int n=-1;
         if (e.type==Expose) continue;
         notice=NULL;
@@ -319,10 +364,24 @@ int main(int argc,char **argv) {
         } else if (e.type==ButtonPress) {
             int x=e.xbutton.x,y=e.xbutton.y;
             if (portrait) to_portrait(x,y,&x,&y);
+            int cmd=window_hit(x,y,reading?48:WIN_WIDTH);
+            if (cmd==WIN_MIN) {
+                if (reading) save_state();
+                minimize_window(d,win);
+                continue;
+            }
+            if (cmd==WIN_CLOSE) {
+                if (reading && !save_state()) {
+                    notice=TR("Cannot save position","Ошибка записи");
+                    continue;
+                }
+                if (reading) close_book();
+                break;
+            }
             if (searching) { searching=0; continue; }
             int col=x*3/ui_w;
-            if (y<46 && x>=(reading?ui_w-290:ui_w-174) && x<(reading?ui_w-214:ui_w-90)) n=14;
-            else if (reading && !album && y<46 && x>=ui_w-212 && x<ui_w-130) n=15;
+            if (reading && !album && y<46 && x>=ui_w-296 && x<ui_w-214) n=15;
+            else if (y<46) continue;
             else if (reading && !album && x>=ui_w/4 && x<3*ui_w/4 && y>=52 && y<ui_h-48) {
                 int r=(y-52)/(18*scale);
                 if (r<rows()) {
@@ -331,7 +390,6 @@ int main(int argc,char **argv) {
                 }
             }
             else if (reading) n=y>=ui_h-48?x*7/ui_w:x>=ui_w/2;
-            else if (y<48 && x>=ui_w-90) n=6;
             else if (y>=48 && y<94) n=10+col;
             else if (y>=ui_h-48) {
                 if (col==1) n=2;

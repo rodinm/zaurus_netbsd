@@ -177,6 +177,7 @@ EOF
 # /etc/powerd/scripts/power_button. Its own file, so an update (inbox/update)
 # can bring it without replacing rc.conf.
 mkdir -p "${ROOTFS_DIR}/etc/rc.conf.d"
+install -m 755 "${ROOT_DIR}/apps/tools/power_button" "${ROOTFS_DIR}/etc/powerd/scripts/power_button"
 echo 'powerd=YES' > "${ROOTFS_DIR}/etc/rc.conf.d/powerd"
 
 # Boot timing (rc_boottime): /etc/rc runs /usr/libexec/boottime (apps/boottime)
@@ -318,6 +319,12 @@ EOF
 awk '/^Section "Device"/ { dev = 1 } /^EndSection/ { dev = 0 }
      !(dev && /Option[[:space:]]+"Rotate"/)' \
     "${ROOTFS_DIR}/etc/X11/xorg.conf" > "${ROOTFS_DIR}/etc/X11/xorg.conf.c860"
+
+# A private module path keeps the stock driver available for recovery.
+bash "${ROOT_DIR}/scripts/build_w100_x11.sh" "${ROOTFS_DIR}/etc/X11/xorg.conf.c860"
+install -d "${ROOTFS_DIR}/usr/libexec/rettyx-x11/drivers"
+install -m 755 "${ROOT_DIR}/build/w100/wsfb_drv.so" "${ROOTFS_DIR}/usr/libexec/rettyx-x11/drivers/"
+install -m 644 "${ROOT_DIR}/build/w100/x11/xorg.conf.w100" "${ROOTFS_DIR}/etc/X11/"
 
 # Site-specific boot actions for Zaurus PDA
 cat << 'EOF' > "${ROOTFS_DIR}/etc/rc.local"
@@ -470,7 +477,7 @@ else
     export SDL_VIDEO_WSCONS_ROTATION=CW
 fi
 
-alias poweroff="shutdown -p now"	# runs rc stop scripts (logs to the FAT)
+alias poweroff="/usr/bin/pda_home --poweroff"	# runs rc stop scripts (logs to the FAT)
 alias reboot="reboot"
 # PDA desktop: with the console on the LCD (SL-C860) the console autologin
 # starts it (/usr/libexec/pdalogin); with a serial console (QEMU) /etc/rc.d/pdagui.
@@ -802,8 +809,10 @@ exchange_start()
 	  cp /var/run/boottime.txt ${dir}/boottime.txt 2>/dev/null
 	  cp /var/log/Xorg.0.log ${dir}/Xorg.0.log 2>/dev/null
 	  exchange_selftest > ${dir}/selftest.txt 2>&1
-	  # keep the newest ${KEEP_LOGS} boots
-	  ls ${logs} | sort | awk -v keep=${KEEP_LOGS} '{ a[NR] = $0 } END { for (i = 1; i <= NR - keep; i++) print a[i] }' |
+	  # Count only boot folders. Diagnostic files sort after every boot.
+	  for boot in "$logs"/[0-9]*-????????-????; do
+	      [ -d "$boot" ] && printf '%s\n' "${boot##*/}"
+	  done | grep -E '^[0-9]{4,}-[0-9]{8}-[0-9]{4}$' | sort -n | awk -v keep=${KEEP_LOGS} '{ a[NR] = $0 } END { for (i = 1; i <= NR - keep; i++) print a[i] }' |
 	      while read old; do rm -rf "${logs}/${old}"; done
 	  sync
 	  # the FAT check exchange_mount skipped: repaired at the next boot if needed
@@ -833,6 +842,8 @@ exchange_stop()
             cp /tmp/pda-state/power.csv "${dir}/power.csv"
             [ ! -f /tmp/pda-state/previous.csv ] ||
                 cp /tmp/pda-state/previous.csv "${dir}/power-prev.csv"
+            [ ! -f /tmp/pda-state/sleep.csv ] ||
+                cp /tmp/pda-state/sleep.csv "${dir}/sleep.csv"
             /usr/bin/pda-power > "${dir}/battery.txt"
         fi
 		exchange_copylogs ${dir}
@@ -866,11 +877,23 @@ if [ -e /var/run/zaurus_w100 ]; then	# SL-C860 (/etc/rc.d/exchange at boot)
     # screen: X would also put back stale pixels under it where games draw
     # straight into the frame buffer (NES, Doom, patches/sdl).
     XCONF="-config /etc/X11/xorg.conf.c860 -nocursor"
+    # One trial per boot. A failed X server must restart with the stock driver.
+    if [ -f /exchange/w100.on ] && [ ! -e /var/run/rettyx-exa-tried ] &&
+       [ -r /usr/libexec/rettyx-x11/drivers/wsfb_drv.so ] &&
+       sysctl -n kern.version | grep -q ZAURUS_C860_STR_W100; then
+        : > /var/run/rettyx-exa-tried
+        XCONF="-config /etc/X11/xorg.conf.w100 -nocursor -modulepath /usr/libexec/rettyx-x11,/usr/X11R7/lib/modules"
+        export RETTYX_EXA=1
+    fi
 fi
 while :; do
     rm -rf /tmp/.X*-lock /tmp/.X11-unix /tmp/.serverauth.* 2>/dev/null
     /usr/libexec/boottime xinit >> /var/run/boottime.txt
     /usr/X11R7/bin/xinit /root/.xinitrc -- /usr/X11R7/bin/X :0 ${XCONF}
+    if [ "${RETTYX_EXA:-0}" = 1 ]; then
+        unset RETTYX_EXA
+        XCONF="-config /etc/X11/xorg.conf.c860 -nocursor"
+    fi
     sleep 2
 done
 EOF
@@ -988,7 +1011,7 @@ Menu "ZaurusMenu"
   " System Info (df -h / top)"      !"/usr/bin/pda-term -title 'System Info' -e sh -c 'df -h; echo \"\"; top; read _' &"
   ""                                f.nop
   " Restart Window Manager"         f.restart
-  " Power Off reTTYx Z860"        !"shutdown -p now &"
+  " Power Off reTTYx Z860"        !"/usr/bin/pda_home --poweroff &"
 }
 
 Button1 = : root : f.menu "ZaurusMenu"
@@ -1161,6 +1184,8 @@ for pair in 7x14:pda7 7x14B:pda7b 9x18:pda9 9x18B:pda9b 10x20:pda10; do
     echo "$alias.pcf $xlfd" >> "${FONTS}/pda/fonts.dir"
     echo "$alias $xlfd" >> "${FONTS}/pda/fonts.alias"
 done
+"${ROOT_DIR}/scripts/build_terminal.sh"
+install -m 755 "${ROOT_DIR}/build/native/rettyx-term" "${ROOTFS_DIR}/usr/bin/rettyx-term"
 install -m 755 "${ROOT_DIR}/apps/pda/pda-term" "${ROOTFS_DIR}/usr/bin/pda-term"
 
 install -m 755 "${ROOT_DIR}/apps/pda/pda-shell" "${ROOTFS_DIR}/usr/bin/pda-shell"
@@ -1260,7 +1285,8 @@ build_app "${ROOTFS_DIR}/usr/bin/pda_personal" "${ROOT_DIR}/apps/pda/pda_persona
 build_app "${ROOTFS_DIR}/usr/bin/pda_draw"     "${ROOT_DIR}/apps/pda/pda_draw.c"      -lX11 -lsqlite3 -lz
 build_app "${ROOTFS_DIR}/usr/bin/pda_library" "${ROOT_DIR}/apps/pda/pda_library.c" -lX11 -lsqlite3 -lexpat -larchive -lm
 build_app "${ROOTFS_DIR}/usr/bin/pda_files"    "${ROOT_DIR}/apps/pda/pda_files.c"     -lX11
-build_app "${ROOTFS_DIR}/usr/bin/pda_home"     "${ROOT_DIR}/apps/pda/pda_home.c"       -lX11
+build_app "${ROOTFS_DIR}/usr/bin/power_lab"    "${ROOT_DIR}/apps/pda/power_lab.c"      -lX11
+build_app "${ROOTFS_DIR}/usr/bin/pda_home"     "${ROOT_DIR}/apps/pda/pda_home.c"       -lX11 -lsqlite3
 build_app "${ROOTFS_DIR}/usr/bin/pda_games"    "${ROOT_DIR}/apps/pda/pda_games.c"      -lX11
 build_app "${ROOTFS_DIR}/usr/bin/pda_settings" "${ROOT_DIR}/apps/pda/pda_settings.c"   -lX11
 # The games of the catalog: a description each (apps/pda/games/*.game)
@@ -1399,7 +1425,7 @@ chmod 644 "${ROOTFS_DIR}"/games/doom/*.wad 2>/dev/null || true
 [ -f "${ROOTFS_DIR}/games/doom/freedoom1.wad" ] || rm -f "${ROOTFS_DIR}/usr/share/pda/games/freedoom.game"
 ls "${ROOTFS_DIR}/games/doom" | sed 's/^/Doom: /'
 
-# Fallout from the game catalog: in its data directory, with a log of the run
+# Optional Fallout profiling with /exchange/fallout.prof. Log the run
 # next to the boot's logs on the FAT (logs/<boot>/fallout.txt: the game's
 # messages, the keys and taps it gets, vmstat every 5 s: CPU, free memory,
 # paging; fallout-prof.txt*: frames on the screen and a CPU profile from
@@ -1415,6 +1441,13 @@ cd /games/fallout1 || exit 1
 log=/dev/null
 dir=$(cat /var/run/exchange.logdir 2>/dev/null)
 [ -n "$dir" ] && [ -d "$dir" ] && log=$dir/fallout.txt
+# Keep native 640x480 input coordinates. SDL checks the W100 before use.
+if [ "${SDL_ZAURUS_W100:-0}" = 1 ]; then
+    export RETTYX_FALLOUT_SCROLL=1
+fi
+if [ ! -f /exchange/fallout.prof ]; then
+    exec /usr/pkg/bin/fallout1-ce >>"$log" 2>&1
+fi
 {
 	echo "== Fallout,$(uptime)"
 	vmstat | head -2
@@ -1529,7 +1562,7 @@ if [ -x "${MAKEFS_BIN}" ]; then
     echo "./dev type=dir mode=0755 gid=0 uid=0" >> "${DEV_SPEC}"
     # No ptyfs in fstab. xterm plus tmux need a pair per tab and one
     # for the client. Keep the additional pairs private to the root desktop.
-    (cd "${ROOTFS_DIR}/dev" && sh MAKEDEV -s all pty0 | grep -v '^\. ' | sed -e '/^\.\/[pt]typ[2-9a-f] /s/mode=666/mode=600/' -e 's|^\./|./dev/|') >> "${DEV_SPEC}"
+    (cd "${ROOTFS_DIR}/dev" && sh MAKEDEV -s all opty | grep -v '^\. ' | sed -e '/^\.\/[pt]typ[2-9a-f] /s/mode=666/mode=600/' -e 's|^\./|./dev/|') >> "${DEV_SPEC}"
 
     echo "Combining mtree specifications for proper system permissions..."
     MTREE_SETS=(set.base set.etc set.modules set.xbase set.xetc set.xfont set.xserver special)
@@ -1631,6 +1664,17 @@ open(spec, "w").writelines(out)' "${ROOTFS_DIR}" "${FULL_SPEC}"
     if [ "${STR_DEFAULT:-0}" = 1 ]; then
         cp "$BOOT_KERNEL" "$FAT_DIR/netbsd.str"
         cp "$ROOT_DIR/docs/STR.md" "$FAT_DIR/"
+    fi
+    # Sharp runs /mnt/cf/zboot. Keep hd0a:netbsd as the independent rescue path.
+    if [ "$PROFILE" = public ]; then
+        mv "$FAT_DIR/zboot" "$FAT_DIR/zboot.bak"
+        cp "$ROOT_DIR/experimental/str/zboot-w33.sh" "$FAT_DIR/zboot"
+        cp "$ROOT_DIR/experimental/str/go-w33.sh" "$FAT_DIR/go.sh"
+        for v in 21 33; do
+            cp "$ROOT_DIR/build/str/netbsd-ZAURUS_C860_STR_W100_W$v" "$FAT_DIR/netbsd.w$v"
+        done
+        printf 'W33\n' > "$FAT_DIR/w33.go"
+        cp "$FAT_DIR/w33.go" "$FAT_DIR/w33.new"
     fi
     # measurements on the device (NetBSD terminal: sh /exchange/tools/bench.sh ...)
     mkdir -p "${FAT_DIR}/tools"

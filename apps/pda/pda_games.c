@@ -49,6 +49,8 @@
 #include <X11/keysym.h>
 
 #include "ui.h"
+#include "game_activity.h"
+#include "document.h"
 #include "../../experimental/w100/game_video.h"
 static int video_mode;
 
@@ -106,25 +108,49 @@ static int rows, bar_y, btn_w;
 static void layout(void) {
     bar_y = ui_h - BAR_H;
     rows = (bar_y - 42 - LIST_Y) / ROW_H;     /* a status line above the bar */
-    btn_w = ui_w / 5;
+    btn_w = ui_w / 6;
 }
 
 static const char *game_key(const Game *g) {
     return g->kind == KIND_PC ? g->key : g->file;
 }
 
+struct game_pref { char key[256]; int mode; };
+static struct game_pref prefs[MAX_GAMES];
+static int nprefs;
+
+static int pref_index(const Game *g) {
+    for (int i=0; i<nprefs; i++)
+        if (!strcmp(prefs[i].key,game_key(g))) return i;
+    return -1;
+}
+
+static int game_mode_for(const Game *g) {
+    int i=pref_index(g);
+    return i<0 ? video_mode : prefs[i].mode;
+}
+
 static void load_state(void) {
     FILE *f;
     char line[300];
 
-    n_favs = n_recents = 0;
+    nprefs = n_favs = n_recents = 0;
+    video_mode = GV_CLASSIC;
     if ((f = fopen(STATE_FILE, "r")) == NULL)
         return;
     while (fgets(line, sizeof(line), f) != NULL) {
         line[strcspn(line, "\n")] = '\0';
         if (!strncmp(line, "video ", 6))
             video_mode = gv_parse(line + 6);
-        else if (strncmp(line, "fav ", 4) == 0 && n_favs < MAX_GAMES)
+        else if (!strncmp(line,"gamevideo ",10) && nprefs<MAX_GAMES) {
+            char *key=strchr(line+10,' ');
+            if (!key || !key[1]) continue;
+            *key++=0;
+            int mode=gv_parse(line+10);
+            if (strcmp(gv_names[mode],line+10)) continue;
+            strlcpy(prefs[nprefs].key,key,sizeof(prefs[0].key));
+            prefs[nprefs++].mode=mode;
+        } else if (strncmp(line, "fav ", 4) == 0 && n_favs < MAX_GAMES)
             strlcpy(favs[n_favs++], line + 4, sizeof(favs[0]));
         else if (strncmp(line, "recent ", 7) == 0 && n_recents < MAX_RECENT)
             strlcpy(recents[n_recents++], line + 7, sizeof(recents[0]));
@@ -138,6 +164,8 @@ static void save_state(void) {
     if ((f = fopen(STATE_FILE ".new", "w")) == NULL)
         return;
     fprintf(f, "video %s\n", gv_names[video_mode]);
+    for (int i=0; i<nprefs; i++)
+        fprintf(f,"gamevideo %s %s\n",gv_names[prefs[i].mode],prefs[i].key);
     for (int i = 0; i < n_favs; i++)
         fprintf(f, "fav %s\n", favs[i]);
     for (int i = 0; i < n_recents; i++)
@@ -373,12 +401,15 @@ static void render(void) {
     fill_rect(0, 0, ui_w, ui_h, c_bg);
 
     /* header */
-    snprintf(buf, sizeof(buf), "Games  /  %d  /  %s", n_games, gv_names[video_mode]);
+    int custom=n_games && pref_index(&games[selected])>=0;
+    snprintf(buf,sizeof(buf),"Games / %s %s",custom ? "Game" : "All",
+        gv_names[custom ? game_mode_for(&games[selected]) : video_mode]);
     ui_header(buf);
-    if (n_games > rows) {
+    window_buttons(portrait?48:WIN_WIDTH);
+    if (!portrait && n_games > rows) {
         snprintf(buf, sizeof(buf), "%d-%d of %d", top + 1,
                  top + rows < n_games ? top + rows : n_games, n_games);
-        draw_string(ui_w - 16 - 8 * (int)strlen(buf), 15, buf, c_dim, 1);
+        draw_string(ui_w - 202 - 8 * (int)strlen(buf), 15, buf, c_dim, 1);
     }
 
 
@@ -430,27 +461,43 @@ static void render(void) {
     }
 
     if (status_line[0])
-        draw_status(status_line, rgb(244, 63, 94));
+        draw_status(status_line, (strstr(status_line," FPS ") || !strncmp(status_line,"Default:",8)) ? UI_MINT : rgb(244, 63, 94));
     else if (n_games && !games[selected].ok)
         draw_status(games[selected].missing, c_dim);
     else if (n_games)
         draw_status(portrait ? "Jog: choose  OK: play  Cancel: back" :
-                    "F: favourite on/off (or tap the right end of the row)", c_dim);
+                    "F: favourite   V: default video   G: game video", c_dim);
 
     /* touch buttons */
-    static const char *labels[2][5] = {
-        { "Back [Q]", "Page up", "Page down", "Video [V]", "Play [Enter]" },
-        { "Back", "Up", "Down", "Video", "Play" },
+    static const char *labels[2][6] = {
+        { "Back [Q]", "Page up", "Page down", "All [V]", "Game [G]", "Play" },
+        { "Back", "Up", "Down", "All", "Game", "Play" },
     };
     fill_rect(0, bar_y - 1, ui_w, 1, c_border);
     ui_footer(bar_y);
-    for (int i = 0; i < 5; i++) {
-        ui_button(i * btn_w, bar_y, btn_w, ui_h - bar_y, labels[portrait][i], i == 4);
+    for (int i = 0; i < 6; i++) {
+        ui_button(i * btn_w, bar_y, btn_w, ui_h - bar_y, labels[portrait][i], i == 5);
     }
 }
 
 static void cycle_video(void) {
     video_mode = (video_mode + 1) % GV_COUNT;
+    snprintf(status_line,sizeof(status_line),"Default: %s    G: override for one game",gv_names[video_mode]);
+    save_state();
+}
+
+static void cycle_game(void) {
+    if (!n_games) return;
+    status_line[0]=0;
+    int i=pref_index(&games[selected]);
+    if (i<0) {
+        if (nprefs==MAX_GAMES) return;
+        i=nprefs++;
+        strlcpy(prefs[i].key,game_key(&games[selected]),sizeof(prefs[i].key));
+        prefs[i].mode=GV_CLASSIC;
+    } else if (++prefs[i].mode==GV_COUNT) {
+        prefs[i]=prefs[--nprefs];
+    }
     save_state();
 }
 
@@ -458,7 +505,7 @@ static void show(void) {
     render();
     if (portrait)
         turn_rect(0, 0, SCREEN_W, SCREEN_H);
-    XPutImage(g_dpy, g_win, g_gc, g_ximg, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+    ui_present(g_dpy, g_win, g_gc, g_ximg, 0, 0, SCREEN_W, SCREEN_H);
     XFlush(g_dpy);
 }
 
@@ -480,6 +527,9 @@ static int run(const Game *g, const char *nes_bin) {
     pid_t pid;
     int status = 0;
 
+    int mode=game_mode_for(g);
+    int stats[2];
+    int collect=pipe(stats)==0;
     pid = fork();
     if (pid == 0) {
         /* A separate group includes any launcher, game and helper processes. */
@@ -491,8 +541,15 @@ static int run(const Game *g, const char *nes_bin) {
             close(fd);
         }
         close(ConnectionNumber(g_dpy));
-        setenv("ZAURUS_VIDEO", gv_names[video_mode], 1);
-        setenv("SDL_ZAURUS_W100", video_mode ? "1" : "0", 1);
+        if (collect) {
+            char id[24];
+            close(stats[0]);
+            snprintf(id,sizeof(id),"%d",stats[1]);
+            setenv("RETTYX_STATS_FD",id,1);
+        }
+        fprintf(stderr,"reTTYx: requested %s\n",gv_names[mode]);
+        setenv("ZAURUS_VIDEO", gv_names[mode], 1);
+        setenv("SDL_ZAURUS_W100", mode ? "1" : "0", 1);
         setenv("SDL_VIDEODRIVER", "x11", 0);
         if (g->kind == KIND_PC) {
             char cmd[256], *argv[16];
@@ -517,10 +574,14 @@ static int run(const Game *g, const char *nes_bin) {
         perror("pda_games: exec");
         _exit(127);
     }
-    if (pid < 0)
+    if (collect) close(stats[1]);
+    if (pid < 0) {
+        if (collect) close(stats[0]);
         return -1;
+    }
     /* Only signal our own unreaped child's group. The catalog, X server
      * and music player are outside it. A failed sensor read resumes play. */
+    int hold = game_hold();
     int paused = 0, queue = kqueue();
     struct kevent ev;
     if (queue >= 0) {
@@ -548,8 +609,16 @@ static int run(const Game *g, const char *nes_bin) {
         if (queue < 0 || kevent(queue, NULL, 0, &ev, 1, &timeout) < 0)
             usleep(250000);
     }
+    if (hold >= 0) close(hold);
     if (queue >= 0) close(queue);
-    if (video_mode) gv_restore();
+    if (collect) {
+        if (!fcntl(stats[0],F_SETFL,O_NONBLOCK)) {
+            ssize_t count=read(stats[0],status_line,sizeof(status_line)-1);
+            if (count>0) status_line[count]=0;
+        }
+        close(stats[0]);
+    }
+    if (mode) gv_restore();
     return status;
 }
 
@@ -599,6 +668,12 @@ static void move(int delta) {
     scroll_to_selected();
 }
 
+static void select_game(const char *target) {
+    if (!target) return;
+    for (int i=0;i<n_games;i++)
+        if (!strcmp(game_key(&games[i]),target)) { move(i-selected); break; }
+}
+
 int main(void) {
     ui_preferences();
     int scr, running = 1;
@@ -614,6 +689,7 @@ int main(void) {
     layout();
     check_position();
     scan_games();
+    select_game(getenv("PDA_DOCUMENT"));
 
     scr = DefaultScreen(g_dpy);
     g_win = XCreateSimpleWindow(g_dpy, RootWindow(g_dpy, scr), 0, 0, SCREEN_W, SCREEN_H, 0,
@@ -656,18 +732,26 @@ int main(void) {
         }
         XNextEvent(g_dpy, &ev);
 
-        if (ev.type == Expose) {
+        char target[DOC_LEN];
+        if (receive_document(g_dpy,g_win,&ev,target)) {
+            select_game(target);
+            show();
+        } else if (ev.type == Expose) {
             show();
         } else if (ev.type == ButtonPress) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
             if (portrait)
                 to_portrait(x, y, &x, &y);
+            int cmd=window_hit(x,y,portrait?48:WIN_WIDTH);
+            if (cmd==WIN_CLOSE) break;
+            if (cmd==WIN_MIN) { minimize_window(g_dpy,g_win); continue; }
             if (y >= bar_y) {
                 switch (x / btn_w) {
                 case 0: running = 0; break;
                 case 1: move(-rows); break;
                 case 2: move(rows); break;
                 case 3: cycle_video(); break;
+                case 4: cycle_game(); break;
                 default: if (n_games) { show(); play(&games[selected]); continue; } break;
                 }
             } else if (y >= LIST_Y && y < LIST_Y + rows * ROW_H && x < ui_w - 28) {
@@ -694,6 +778,7 @@ int main(void) {
                 k = k == XK_Right ? XK_Return : XK_Escape;
             switch (k) {
             case XK_v: cycle_video(); break;
+            case XK_g: cycle_game(); break;
             case XK_Up:    move(-1); break;
             case XK_Down:  move(1); break;
             case XK_Left: case XK_Prior: move(-rows); break;

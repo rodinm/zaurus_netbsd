@@ -39,12 +39,7 @@ static void screen_show(void) {
     XFlush(display);
 }
 static void screen_home(void) {
-    if (!launcher) return;
-    XEvent e={0};
-    e.xclient.type=ClientMessage; e.xclient.window=launcher;
-    e.xclient.message_type=XInternAtom(display,"PDA_HOME",False); e.xclient.format=32;
-    XSendEvent(display,launcher,False,NoEventMask,&e);
-    XFlush(display);
+    minimize_window(display,window);
 }
 static void label(int x,int y,int width,const char *s,uint16_t color) {
     char part[192];

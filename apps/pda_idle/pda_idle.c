@@ -43,9 +43,10 @@
 
 #include "policy.h"
 #include "sleep_policy.h"
+#include "../pda/poweroff.h"
 #include "../pda/display_power.h"
 #include "../pda/position.h"
-#include "../pda/session.h"
+#include "../pda/game_activity.h"
 
 #define CONF_FILE	"/etc/pda_idle.conf"
 #define DISPLAY_DEV	"/dev/ttyE0"
@@ -305,13 +306,9 @@ poweroff(const char *why)
 
 	fprintf(stderr, "pda_idle: %s, powering off\n", why);
 	remember_brightness();		/* the warning restored it */
-	/*
-	 * The backlight off first: the shutdown takes a few seconds,
-	 * and a Zaurus that only halts (QEMU) stays dark.
-	 */
-	set_param(WSDISPLAYIO_PARAM_BACKLIGHT, 0);
+
 	snprintf(msg, sizeof(msg), "pda_idle: %s", why);
-	execl("/sbin/shutdown", "shutdown", "-p", "now", msg, (char *)NULL);
+	desktop_poweroff(msg);
 	perror("pda_idle: shutdown");
 	exit(1);
 }
@@ -334,16 +331,49 @@ str_write(const char *name, int value)
     return sysctlbyname(name, NULL, NULL, &value, sizeof(value));
 }
 
+static void
+sleep_status(const char *message)
+{
+    session_put("sleep-status", message);
+}
+
+static int
+cf_hold(void)
+{
+    if (!cf_sleep_hold(sensor("hw.str.cf_failures"), sensor("hw.str.str_cf_errors"),
+                       sensor("hw.str.str_cf_lost"))) return 0;
+    sleep_status("Auto sleep paused until reboot: CF errors");
+    return 1;
+}
+
 static int
 can_sleep(void)
 {
     char buf[96] = {0};
     size_t n = sizeof(buf);
-    if (quit || reload || sysctlbyname("hw.str.power", buf, &n, NULL, 0) ||
-        !strstr(buf, " gate=0")) return 0;
-    if (strcmp(conf.keepalive,"pda_player") && keepalive_running()) return 0;
-    /* Fail closed on a pgrep error, even with an empty keepalive setting. */
-    return system("/usr/bin/pgrep -x '(.*/)?(pda_player|pda-unpack|tar|pax|dd|cp|mv|fsck|shutdown)' >/dev/null; test $? -eq 1") == 0;
+    static const char *reasons[] = {
+        "Ready", "Power sensor busy", "AC readings unstable", "AC connected",
+        "Battery cover unlocked", "Charger active or fault", "Battery low or unknown"
+    };
+    int gate = -1;
+    if (quit || reload || sysctlbyname("hw.str.power", buf, &n, NULL, 0)) {
+        sleep_status("Power sensor unavailable");
+        return 0;
+    }
+    const char *field = strstr(buf, " gate=");
+    if (field && !strcmp(field, " gate=0")) gate = 0;
+    else if (field && strlen(field)==7 && field[6]>='1' && field[6]<='6')
+        gate = field[6]-'0';
+    if (gate) {
+        sleep_status(gate<0 ? "Invalid power sample" : reasons[gate]);
+        return 0;
+    }
+    if ((strcmp(conf.keepalive,"pda_player") && keepalive_running()) ||
+        system("/usr/bin/pgrep -x '(.*/)?(power_lab|pda_player|pda-unpack|tar|pax|dd|cp|mv|fsck|shutdown)' >/dev/null; test $? -eq 1") != 0) {
+        sleep_status("Playback, transfer or process check busy");
+        return 0;
+    }
+    return 1;
 }
 
 static int
@@ -359,6 +389,26 @@ quiet_input(void)
         !(mask & (Button1Mask | Button2Mask | Button3Mask));
 }
 
+/* One row per automatic session, including its bounded RTC re-entries.
+ * Never wake the CF just to account for power consumption. */
+static void
+record_sleep(enum sleep_reason why, unsigned seconds, unsigned wake, int passes,
+    int start_pct, int on_battery)
+{
+    const char *path = SESSION_DIR "/sleep.csv";
+    struct stat sb;
+    if (!session_dir()) return;
+    int rotate = stat(path,&sb)==0 && sb.st_size>=65536;
+    FILE *file = fopen(path,rotate ? "w" : "a");
+    if (!file) return;
+    if (fstat(fileno(file),&sb)==0 && !sb.st_size)
+        fputs("unix_s,trigger,seconds,wake,cycles,before,after,battery_only\n",file);
+    fprintf(file,"%lld,%s,%u,%08x,%d,%d,%d,%d\n",(long long)time(NULL),
+        why==POWER_KEY ? "Power" : why==LID ? "Lid" : "Idle",seconds,wake,
+        passes,start_pct,percent,on_battery);
+    fclose(file);
+}
+
 /* The desktop has its own one-shot alarm. Restore it after the automatic
  * session. Each RTC maintenance pass returns all devices to the kernel and
  * rechecks power and input before another bounded sleep. */
@@ -366,7 +416,18 @@ static int
 sleep_session(enum sleep_reason why, int closed, int button, XScreenSaverInfo *info)
 {
     int saved = sensor("hw.str.interval"), slept = 0, expected = saved;
-    if (saved < 10 || !can_sleep() || !quiet_input()) return 0;
+    int empty, start_pct, on_battery;
+    unsigned total = 0, last_wake = 0;
+    if (saved < 10 || (why != POWER_KEY && cf_hold()) || !can_sleep()) return 0;
+    if (!quiet_input()) { sleep_status("Release keys and stylus"); return 0; }
+    on_battery = power_state(&empty)==0 && percent>=0;
+    int version=sensor("hw.str.lab_version");
+    unsigned limit=timed_shutdown(version) ? 60U*sleep_minutes(version) : 0;
+    int expired=0;
+    int combined = combined_lid(why, version,
+        sensor("hw.str.profile"), sensor("hw.str.cf_mode"), access(STANDARD_LID,F_OK)==0);
+    start_pct = percent;
+    sleep_status("Checking input and power");
     if (st == ACTIVE) {
         saved_brightness = get_param(WSDISPLAYIO_PARAM_BRIGHTNESS);
         pda_light_save(saved_brightness);
@@ -376,35 +437,110 @@ sleep_session(enum sleep_reason why, int closed, int button, XScreenSaverInfo *i
     publish_dark(dpy, 1);
     XSync(dpy, False);
     for (;;) {
-        int seconds = sensor("hw.str.verified") == 1 ? 900 : 10;
+        int seconds = sleep_interval(sensor("hw.str.verified") == 1,
+            slept ? sensor("hw.str.resume_adc") : -1);
+        if (version==33)
+            seconds=(sensor("hw.str.verified")==1 &&
+                (sensor("hw.str.deep_verified")==1 || sensor("hw.str.profile")==0 ||
+                 sensor("hw.str.profile")==1 || sensor("hw.str.cf_mode")==2)) ? 600 : 10;
+        if (combined && sensor("hw.str.trial_ok") != 10) seconds = 10;
+        seconds=sleep_step(seconds,combined,limit,total);
+        if (!seconds) break;
         int before = sensor("hw.str.cycles");
         if (before < 0 || quit || reload || !quiet_input() ||
             (read_position() == POS_CLOSED) != closed ||
             button_count() != button || (!closed && why == INACTIVE &&
             idle_seconds(info) < conf.sleep_after) ||
             sensor("hw.str.interval") != expected) break;
-        if (seconds != expected && str_write("hw.str.interval", seconds)) break;
-        expected = seconds;
-        if (quit || reload || str_write("hw.str.request", 3)) {
-            fprintf(stderr, "pda_idle: suspend refused, blocker %d\n", sensor("hw.str.blocked"));
+        if (!timed_shutdown(version)) {
+            if (seconds != expected && str_write("hw.str.interval", seconds)) break;
+            expected = seconds;
+        }
+        if (quit || reload) break;
+        int cached = sensor("hw.zapm.battery");
+        time_t started = time(NULL);
+        int failed = combined ? str_write("hw.str.lab_request",10000+seconds) :
+            timed_shutdown(version) ? str_write("hw.str.auto_request",seconds) :
+            str_write("hw.str.request", 3);
+        if (combined)
+            fprintf(stderr,"pda_idle: combined lid trial=%d VRAM errors=%d\n",
+                sensor("hw.str.trial"),sensor("hw.str.vram_errors"));
+        int pre = sensor("hw.str.cf_pre_ticks");
+        if (pre >= 0 && (!failed || sensor("hw.str.blocked") >= 11))
+            fprintf(stderr,"pda_idle: CF queue pre=%d/%d/%d/%x post=%d/%d/%d/%x\n",
+                pre,sensor("hw.str.cf_pre_kind"),sensor("hw.str.cf_pre_left"),sensor("hw.str.cf_pre_flags"),
+                sensor("hw.str.cf_post_ticks"),sensor("hw.str.cf_post_kind"),
+                sensor("hw.str.cf_post_left"),sensor("hw.str.cf_post_flags"));
+        /* This is the ADC sample taken before STR, even on a low-voltage veto.
+         * Old kernels expose only the cached value. Never substitute it. */
+        fprintf(stderr, "pda_idle: preflight unix=%lld cached_adc=%d fresh_adc=%d apm=%d failed=%d\n",
+            (long long)started, cached, sensor("hw.str.preflight_adc"), percent, !!failed);
+        if (failed) {
+            char reason[64];
+            snprintf(reason,sizeof(reason),"Kernel refused STR, blocker %d",sensor("hw.str.blocked"));
+            sleep_status(reason);
+            fprintf(stderr,"pda_idle: %s\n",reason);
             break;
         }
-        slept = 1;
+        slept++;
         unsigned wake = (unsigned)sensor("hw.str.wake");
         int elapsed = sensor("hw.str.elapsed");
         fprintf(stderr, "pda_idle: STR trigger=%d elapsed=%d wake=0x%08x cycles=%d\n",
             why, elapsed, wake, sensor("hw.str.cycles"));
-        if (sensor("hw.str.cycles") != before + 1 ||
+        last_wake = wake;
+        int armed = sensor("hw.str.armed_seconds");
+        if (armed >= 10 && armed <= seconds) {
+            seconds = armed;
+            fprintf(stderr, "pda_idle: profile=%d armed=%d resume_adc=%d cken=%x pcfr=%x cf_cpr=%x\n",
+                sensor("hw.str.last_profile"), armed, sensor("hw.str.resume_adc"), (unsigned)sensor("hw.str.sleep_cken"),
+                (unsigned)sensor("hw.str.sleep_pcfr"), (unsigned)sensor("hw.str.cf_cpr"));
+        }
+        int cfms = sensor("hw.str.cf_ms");
+        if (cfms >= 0)
+            fprintf(stderr, "pda_idle: CF init=%dms ready=%d option=%x->%x irq=%d retries=%d lost=%d\n",
+                cfms, sensor("hw.str.cf_ready"), (unsigned)sensor("hw.str.cf_before"),
+                (unsigned)sensor("hw.str.cf_after"), sensor("hw.str.cf_irq"),
+                sensor("hw.str.str_cf_errors"), sensor("hw.str.str_cf_lost"));
+        if (elapsed>0 && elapsed<=3605) total+=(unsigned)elapsed;
+        if (power_state(&empty)!=0 || percent<0) on_battery=0;
+        sleep_status("Resumed");
+        if (combined && (sensor("hw.str.trial_ok") != 10 ||
+            sensor("hw.str.vram_errors") != 0 || sensor("hw.str.resume_adc") < 195)) break;
+        if (version==33 && (sensor("hw.str.resume_adc")<195 ||
+            sensor("hw.str.cf_ready")!=1 || sensor("hw.str.str_cf_errors") ||
+            sensor("hw.str.str_cf_lost"))) break;
+        if (empty || sensor("hw.str.cycles") != before + 1 ||
             sensor("hw.str.resumed") != 1 || sensor("hw.str.frozen") != 0 ||
             !maintenance_wake(wake, elapsed, seconds, sensor("hw.str.verified"))) break;
         /* Allow both hinge samples and any pending key events to arrive. */
         usleep(600000);
         usleep(600000);
-        if (!can_sleep() || (!closed && idle_seconds(info) < 1)) break;
+        if (cf_hold() || !can_sleep() || (!closed && idle_seconds(info) < 1)) break;
+        if (limit && total>=limit) {
+            expired=on_battery && quiet_input() && button_count()==button &&
+                (read_position()==POS_CLOSED)==closed;
+            break;
+        }
     }
+    if (slept) record_sleep(why,total,last_wake,slept,start_pct,on_battery);
     if (!slept && !closed) restore_backlight(&st, "sleep cancelled");
     if (expected != saved && sensor("hw.str.interval") == expected)
         (void)str_write("hw.str.interval", saved);
+    if (expired) {
+        /* A real user wake, opening the lid or reconnecting AC cancels
+         * even during the session snapshot. Do not shut down on I/O failure. */
+        if (system("/usr/bin/pda-session sleep") != 0) {
+            sleep_status("Cannot save session; sleep shutdown cancelled");
+        } else if (can_sleep() && power_state(&empty)==0 &&
+            button_count()==button && quiet_input() &&
+            (read_position()==POS_CLOSED)==closed && (closed || idle_seconds(info)>=1) &&
+            !quit && !reload) {
+            sync();
+            poweroff("sleep timer");
+        } else {
+            unlink(SLEEP_PENDING);
+        }
+    }
     return slept;
 }
 
@@ -446,6 +582,7 @@ main(void)
 	struct sleep_policy policy = { 0 };
 	int button = sensor("hw.str.button");
 	int critical, eco, last_position = -1;
+	int reopens = sensor("hw.zkbd.reopens");
 	time_t next_log = 0, opened = -1, music_until = 0, closed_at = 0;
 	long closed_idle = 0;
 	enum state previous = ACTIVE;
@@ -494,6 +631,10 @@ main(void)
 		}
 		time_t now = monotonic_seconds();
 		int pos = read_position();
+		/* The kernel can blank and unblank between two idle samples. */
+		int seq = sensor("hw.zkbd.reopens");
+		int reopened = pos != POS_CLOSED && seq >= 0 && reopens >= 0 && seq != reopens;
+		if (pos != POS_CLOSED && seq >= 0) reopens = seq;
 		int old_ac = ac_state;
 		int sample = now >= next_log || pos != last_position || !battery.next;
 		if (pos != last_position) {
@@ -515,11 +656,18 @@ main(void)
 			closed_idle = idle;
 		}
 
-		if (lid_closed && pos != POS_CLOSED) {
+		if ((lid_closed && pos != POS_CLOSED) || reopened) {
 			opened = now;
-			restore_backlight(&st, "lid opened");
+			if (st != ACTIVE)
+				restore_backlight(&st, "lid opened");
+			else
+				publish_dark(dpy, 0);
+			fprintf(stderr, "pda_idle: lid reopen=%d missed=%d, refresh\n",
+			    seq, !lid_closed);
 		}
 		lid_closed = pos == POS_CLOSED;
+		/* Held keys and direct input can leave X idle during gameplay. */
+		if (!lid_closed && game_active()) opened = now;
 		if (opened >= 0 && idle > now - opened) idle = now - opened;
 		if (!lid_closed && st != ACTIVE && idle < 2)
 			restore_backlight(&st, "activity");
@@ -573,9 +721,9 @@ main(void)
 			if (count >= 0 && reason != NO_SLEEP) {
 				int slept = sleep_session(reason, lid_closed, button, info);
 				time_t after = monotonic_seconds();
-				policy.retry = after + 30;
+				policy.retry = after + (slept ? 30 : 10);
 				if (slept || reason == POWER_KEY) {
-					policy.lid_done = lid_closed;
+					policy.lid_done = slept && lid_closed;
 					opened = after;
 					closed_at = after;
 					closed_idle = 0;

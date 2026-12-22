@@ -1,5 +1,5 @@
 local s=screen
-local w,h=s.w,s.h
+local w,h,cw=s.w,s.h,s.control_width or 96
 local function tr(a,b) return s.ru and b or a end
 local function read(path,limit)
   local f=io.open(path,"rb")
@@ -58,8 +58,8 @@ local function listing(kind)
   elseif kind=="unpack" then items=s.unpack(archive)
   else items=names(".") end
 end
-local function save()
-  local t=tabs[tab]
+local function save(t)
+  t=t or tabs[tab]
   if not s.save(t.name,t.data) then message=tr("Save failed","Ошибка записи");return false end
   t.dirty=false
   message=tr("Saved  ","Сохранено  ")..t.name
@@ -410,12 +410,14 @@ local help={
   'app:run()',
   "sh     pwd    ls -la    df -h    ps ax    man ls"
 }
+local function closeEditor()
+  local dirty=mode=="bytes" and hex.dirty
+  for _,t in ipairs(tabs) do dirty=dirty or t.dirty end
+  if not dirty then done=true;return end
+  confirm={saving=true,text=tr("Save all changes?","Сохранить все изменения?")}
+end
 local function back()
-  if mode=="main" then
-    for _,t in ipairs(tabs) do
-      if t.dirty then ask(tr("Discard edits?","Выйти без записи?"),function() done=true end);return end
-    end
-    done=true
+  if mode=="main" then closeEditor()
   elseif mode=="bytes" and hex.dirty then
     ask(tr("Discard edits?","Выйти без записи?"),function() listing("hex") end)
   elseif mode=="bytes" then listing("hex")
@@ -423,7 +425,21 @@ local function back()
   else mode="main";editorMenu=false end
 end
 local function handle(k,ch,ctrl)
-  if confirm then
+  if confirm and confirm.saving then
+    if k=="n" or k=="cancel" or k=="Escape" then confirm=nil
+    elseif k=="d" or k=="discard" then done=true
+    elseif k=="s" or k=="save" then
+      confirm=nil
+      if mode=="bytes" and hex.dirty then
+        bytekey("b4")
+        if hex.dirty then return end
+      end
+      for i,t in ipairs(tabs) do
+        if t.dirty and not save(t) then tab,mode=i,"edit";return end
+      end
+      done=true
+    end
+  elseif confirm then
     local c=confirm
     if k=="y" or k=="yes" then confirm=nil;c.fn()
     elseif k=="n" or k=="cancel" or k=="Escape" then confirm=nil end
@@ -433,6 +449,7 @@ local function handle(k,ch,ctrl)
     elseif k=="Escape" or k=="cancel" then dialog=nil
     elseif k=="BackSpace" then d.value=d.value:sub(1,prev(d.value,#d.value+1)-1)
     elseif #d.value<192 then d.value=d.value..typing(k,ch) end
+  elseif k=="close" then closeEditor()
   elseif k=="home" then s.home()
   elseif k=="back" or k=="Escape" or (mode~="edit" and k=="q") then back()
   elseif mode=="main" then mainkey(k); if mode=="monitor" then procs={};sample() end
@@ -454,8 +471,10 @@ end
 while not done do
   actions={}
   s.header(titles[mode])
-  button(w-172,0,84,46,tr("Home","Домой"),"home")
-  button(w-86,0,86,46,mode=="main" and tr("Exit","Выход") or tr("Back","Назад"),"back")
+  if mode~="main" then button(w-2*cw-72,0,72,46,tr("Back","Назад"),"back") end
+  s.controls()
+  if s.desktop then actions[#actions+1]={w-2*cw,0,cw,46,"home"} end
+  actions[#actions+1]={w-cw,0,cw,46,"close"}
   if mode=="main" then main()
   elseif mode=="edit" then editor()
   elseif mode=="bytes" then bytes()
@@ -470,8 +489,15 @@ while not done do
     s.box(12,132,w-24,196,s.mint,true)
     s.text(26,154,confirm and confirm.text or dialog.title,s.fg,w-52)
     if dialog then s.text(26,196,dialog.value.."_",s.mint,w-52) end
-    button(24,248,w//2-32,60,tr("Cancel","Отмена"),"cancel")
-    button(w//2+8,248,w//2-32,60,confirm and tr("Yes","Да") or "OK",confirm and "yes" or "ok",true)
+    if confirm and confirm.saving then
+      local x=w//2-222
+      button(x+8,248,140,54,tr("S  Save","S  Сохранить"),"save",true)
+      button(x+152,248,140,54,tr("D  Discard","D  Не сохранять"),"discard")
+      button(x+296,248,140,54,tr("N  Cancel","N  Отмена"),"cancel")
+    else
+      button(24,248,w//2-32,60,tr("Cancel","Отмена"),"cancel")
+      button(w//2+8,248,w//2-32,60,confirm and tr("Yes","Да") or "OK",confirm and "yes" or "ok",true)
+    end
   end
   local ev,k,ch,ctrl=s.event(visible and (job or mode=="monitor") and 2000 or -1)
   if ev=="visible" or ev=="hidden" then visible=ev=="visible" end

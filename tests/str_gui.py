@@ -1,4 +1,4 @@
-"""Exercise the explicit STR action on a home image with a spitz STR kernel."""
+"""Exercise the explicit STR action on a home or public image with a spitz STR kernel."""
 import os
 from pathlib import Path
 import re
@@ -43,8 +43,13 @@ def main():
         try:
             vm.start()
             check(vm.wait_for_pattern(vm.BOOT_DONE_PATTERN, timeout=90)[0], "boot")
+            # Public cards keep the rescue kernel on wd0a. The Sharp loader
+            # selects W33 from the FAT partition, checked by public_boot.py.
+            layout = ("cmp /netbsd /exchange/netbsd && test -s /exchange/netbsd.w33 && "
+                      "test -s /exchange/netbsd.w21 && test -f /exchange/w33.go"
+                      if profile.PUBLIC else "cmp /netbsd /exchange/netbsd.str")
             log=guest("until grep -q 'pda_home drawn' /var/run/boottime.txt; do sleep 1; done; "
-                      "cmp /netbsd /exchange/netbsd.str && echo STR_IMAGE; "
+                      f"{layout} && echo STR_IMAGE; "
                       "home=$(pgrep -x '(.*/)?pda_home'); echo awake >/tmp/probe")
             check(re.search(r"(?m)^STR_IMAGE$", log), log)
             shot("6 s q", "cancel")

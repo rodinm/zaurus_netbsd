@@ -336,6 +336,7 @@ nes_frame(nes_t *nes)
 			update_ms += SDL_GetTicks() - t0;
 		}
 		drawn++;
+		gv_frame(fbmem ? "VGA" : "X11");
 	}
 	/* Something may have drawn over the window (X repaints it from SDL's black
 	 * surface): rewrite every line now and then. */

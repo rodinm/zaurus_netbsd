@@ -14,15 +14,15 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include "ui.h"
-#include "session.h"
+#include "document.h"
 
 #define LIST_Y 124
 #define ROW_H 36
 #define MAX_ITEMS 1024
 #define PLACES 6
 static const char *places[] = {"/games", "/games/roms", "/games/saves", "/exchange", "/sd", "/root"};
-static const char *labels[] = {"Games", "ROMs", "Saves", "Exchange", "SD", "Home"};
-static const char *buttons[] = {"Back", "Parent", "PgUp", "PgDn", "Manage", "Open"};
+static const char *labels[] = {"Games", "ROMs", "Saves", "Exchange", "SD", "/root"};
+static const char *buttons[] = {"Refresh", "Parent", "PgUp", "PgDn", "Manage", "Open"};
 static Display *g_dpy;
 static Window g_win;
 static GC g_gc;
@@ -88,12 +88,21 @@ static void scan(const char *path) {
     while ((d = readdir(dir))) {
         struct stat st;
         if (!strcmp(d->d_name, ".") || !strcmp(d->d_name, "..") ||
-            (!hidden && d->d_name[0] == '.') || lstat(d->d_name, &st) < 0)
+            (!hidden && d->d_name[0] == '.'))
             continue;
         if (count == MAX_ITEMS) {
             strlcpy(message, "List limited to 1024 items. Manage shows all.", sizeof(message));
             break;
         }
+        /* FFS supplies d_type. Only fetch sizes for visible rows unless
+         * sorting by size. FAT and unknown types retain the lstat path. */
+        if (d->d_type == DT_DIR) {
+            st.st_mode = S_IFDIR;
+            st.st_size = 0;
+        } else if (!by_size && d->d_type == DT_REG) {
+            st.st_mode = S_IFREG;
+            st.st_size = -1;
+        } else if (lstat(d->d_name, &st) < 0) continue;
         Item *e = &items[count++];
         strlcpy(e->name, d->d_name, sizeof(e->name));
         e->mode = st.st_mode;
@@ -106,13 +115,17 @@ static void scan(const char *path) {
     scroll_to_selected();
 }
 
+
 static void render(void) {
     int bw = ui_w / PLACES;
     char buf[128];
     fill_rect(0, 0, ui_w, ui_h, UI_BG);
     ui_header("Files");
     snprintf(buf, sizeof(buf), "%d items  /  %s", count, by_size ? "Size" : "Name");
-    draw_string(ui_w - 20 - 8 * (int)strlen(buf), 16, buf, UI_MINT, 1);
+    int controls=ui_w-2*WIN_WIDTH;
+    if (controls-8*(int)strlen(buf)>204)
+        draw_string(controls-8-8*(int)strlen(buf),16,buf,UI_MINT,1);
+    window_buttons(WIN_WIDTH);
     for (int i = 0; i < PLACES; i++) {
         int active = !strcmp(cwd, places[i]);
         fill_rect(i * bw + 4, 55, bw - 8, 34, active ? UI_ACCENT : UI_PANEL);
@@ -127,6 +140,13 @@ static void render(void) {
     if (!count) draw_string(16, LIST_Y + 10, "No visible files", UI_MUTED, 1);
     for (int r = 0; r < rows && top + r < count; r++) {
         Item *e = &items[top + r];
+        if (e->size < 0) {
+            struct stat st;
+            if (lstat(e->name, &st) == 0) {
+                e->mode = st.st_mode;
+                e->size = st.st_size;
+            } else e->mode = 0;
+        }
         int y = LIST_Y + ROW_H * r, dir = S_ISDIR(e->mode), sel = top + r == selected;
         fill_rect(10, y, ui_w - 20, ROW_H - 2, sel ? UI_FOCUS : UI_PANEL);
         if (sel) fill_rect(10, y, 4, ROW_H - 2, UI_ACCENT);
@@ -186,6 +206,11 @@ static void open_item(int manage) {
         }
         _exit(1);
     }
+    if (!manage) {
+        char full[PATH_MAX];
+        if (snprintf(full,sizeof(full),"%s/%s",cwd,e->name)<(int)sizeof(full))
+            remember_document(full);
+    }
     XUnmapWindow(g_dpy, g_win);
     XFlush(g_dpy);
     while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
@@ -198,7 +223,7 @@ static void show(void) {
     render();
     if (portrait)
         turn_rect(0, 0, SCREEN_W, SCREEN_H);
-    XPutImage(g_dpy, g_win, g_gc, g_ximg, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+    ui_present(g_dpy, g_win, g_gc, g_ximg, 0, 0, SCREEN_W, SCREEN_H);
     XFlush(g_dpy);
 }
 
@@ -215,6 +240,20 @@ static int check_position(void) {
     return 1;
 }
 
+static void open_document(const char *path) {
+    char dir[DOC_LEN];
+    if (!path || *path!='/' || strlen(path)>=sizeof(dir)) return;
+    strlcpy(dir,path,sizeof(dir));
+    char *file=strrchr(dir,'/');
+    *file++=0;
+    scan(*dir?dir:"/");
+    if (!message[0]) for (int i=0;i<count;i++)
+        if (!strcmp(items[i].name,file) && S_ISREG(items[i].mode)) {
+            selected=i; scroll_to_selected(); open_item(0); return;
+        }
+    strlcpy(message,"Document unavailable",sizeof(message));
+}
+
 int main(void) {
     ui_preferences();
     int scr, running = 1;
@@ -229,9 +268,9 @@ int main(void) {
 
     layout();
     check_position();
-    scan("/games");
     if (getenv("PDA_RESTORE")) {
-        FILE *f = fopen(SAVED_SESSION, "r");
+        FILE *f = fopen(!strcmp(getenv("PDA_RESTORE"),"sleep") ? SLEEP_SESSION :
+            !strcmp(getenv("PDA_RESTORE"),"workspace") ? "/var/db/pda-workspace" : SAVED_SESSION, "r");
         char path[PATH_MAX + 1];
         if (f) {
             if (fgets(path, sizeof(path), f) && fgets(path, sizeof(path), f) &&
@@ -243,6 +282,7 @@ int main(void) {
         }
     }
 
+    if (!cwd[0]) scan("/games");
     scr = DefaultScreen(g_dpy);
     g_win = XCreateSimpleWindow(g_dpy, RootWindow(g_dpy, scr), 0, 0, SCREEN_W, SCREEN_H, 0,
                                 BlackPixel(g_dpy, scr), BlackPixel(g_dpy, scr));
@@ -262,8 +302,9 @@ int main(void) {
         fprintf(stderr, "pda_files: cannot create XImage\n");
         return 1;
     }
-    scroll_to_selected();
-    show();
+    open_document(getenv("PDA_DOCUMENT"));
+    /* The initial Map generates Expose. Present once when visible. */
+    XFlush(g_dpy);
 
     while (running) {
         XEvent ev;
@@ -284,18 +325,23 @@ int main(void) {
         }
         XNextEvent(g_dpy, &ev);
 
+        char request[DOC_LEN];
+        if (receive_document(g_dpy,g_win,&ev,request)) { open_document(request); show(); continue; }
         KeySym k = NoSymbol;
         if (ev.type == Expose) {
-            show();
+            if (!ev.xexpose.count) show();
             continue;
         } else if (ev.type == ButtonPress) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
             if (portrait)
                 to_portrait(x, y, &x, &y);
+            int cmd=window_hit(x,y,WIN_WIDTH);
+            if (cmd==WIN_CLOSE) break;
+            if (cmd==WIN_MIN) { minimize_window(g_dpy,g_win); continue; }
             int col = x / (ui_w / 6);
             if (col >= 6) continue;
             if (y >= bar_y) {
-                static const KeySym keys[] = {XK_q, XK_Left, XK_Prior, XK_Next, XK_m, XK_Return};
+                static const KeySym keys[] = {XK_r, XK_Left, XK_Prior, XK_Next, XK_m, XK_Return};
                 k = keys[col];
             } else if (y >= 55 && y < 89) k = XK_1 + col;
             else if (y >= LIST_Y && y < LIST_Y + rows * ROW_H) {
