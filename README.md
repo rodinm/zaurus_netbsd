@@ -1,12 +1,12 @@
 # reTTYx Z860 · Pocket UNIX for the Sharp Zaurus SL-C860
 
-[По-русски](README.ru.md) · [Download the CF image](https://github.com/rodinm/zaurus_netbsd/releases/tag/v1.0.0) · [Release notes](docs/RELEASE-W33.md) · [Installation](docs/HARDWARE_BOOT.md) · [User guide](docs/GUIDE.en.md)
+[По-русски](README.ru.md) · [Download the CF image](https://github.com/rodinm/zaurus_netbsd/releases/tag/v1.0.1) · [Release notes](docs/RELEASE-W33.md) · [Installation](docs/HARDWARE_BOOT.md) · [User guide](docs/GUIDE.en.md)
 
 **reTTYx Z860 is a pocket desktop for the Sharp Zaurus SL-C860.** This 2003 clamshell has a 400 MHz PXA255, 64 MB of RAM and a 640×480 touchscreen. Keep a couple of shells open, jot down a note with the stylus or pick up a book where you left off. It all works offline.
 
 Built on the NetBSD 10.2 zaurus port, reTTYx boots from a **2 GB or larger CompactFlash card** through Sharp Linux. The original firmware stays in NAND. A small FAT16 partition lets you move files between the Zaurus and a Mac or PC.
 
-**Stable image 1.0** includes Desktop 3.2 and the W33 kernel. The [1.0.1 changes](#rettyfetch) are available on `main`.
+**Stable image 1.0.1** includes Desktop 3.2, the W33 kernel and [rettyfetch](#rettyfetch).
 
 | Home | Personal |
 |---|---|
@@ -54,7 +54,7 @@ Captured in QEMU. Its separate kernel shows auto sleep as unavailable in Power C
 
 ## rettyfetch
 
-**1.0.1 preview** · Run `rettyfetch` in Terminal for a hardware summary, memory usage including cache, battery level and uptime. Use `NO_COLOR=1 rettyfetch` for plain text. The new kernels also omit the build account, host, directory and timestamp from `uname -a`.
+Run `rettyfetch` in Terminal for a hardware summary, memory usage including cache, battery level and uptime. Use `NO_COLOR=1 rettyfetch` for plain text. The new kernels also omit the build account, host, directory and timestamp from `uname -a`.
 
 ![rettyfetch running in QEMU on the emulated SL-C3000](docs/screenshots/rettyfetch.png)
 
@@ -119,12 +119,12 @@ Plans and the full log of decisions are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Getting the image
 
-Release v1.0.0 includes `reTTYx-Z860-1.0.0.img.xz`, the C860 kernel and the
+Release v1.0.1 includes `reTTYx-Z860-1.0.1.img.xz`, the C860 kernel and the
 sources. Write the image to a CF card of 2 GB or more (it grows to
 the whole card on first boot):
 
 ```bash
-xz -dc reTTYx-Z860-1.0.0.img.xz | sudo dd of=/dev/rdiskN bs=1m
+xz -dc reTTYx-Z860-1.0.1.img.xz | sudo dd of=/dev/rdiskN bs=1m
 ```
 
 Check `diskutil list` for the right `N` first: `dd` overwrites the whole disk.
@@ -174,7 +174,7 @@ The public image uses UTC and includes no commercial game data. You can add your
 
 ## Building
 
-For the published image, start from the [v1.0.0 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v1.0.0).
+For the published image, start from the [v1.0.1 source tree](https://github.com/rodinm/zaurus_netbsd/tree/v1.0.1).
 
 Needs macOS with the Xcode Command Line Tools, a few Homebrew packages for QEMU, and
 a **case-sensitive volume** outside iCloud (NetBSD's sources do not build on a
