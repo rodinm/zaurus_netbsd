@@ -1,20 +1,31 @@
-# reTTYx Z860 1.0 · Pocket UNIX for the Sharp Zaurus SL-C860
+# reTTYx Z860 · Pocket UNIX for the Sharp Zaurus SL-C860
 
 [По-русски](README.ru.md) · [Download the CF image](https://github.com/rodinm/zaurus_netbsd/releases/tag/v1.0.0) · [Release notes](docs/RELEASE-W33.md) · [Installation](docs/HARDWARE_BOOT.md) · [User guide](docs/GUIDE.en.md)
 
-**NetBSD 10.2 on a 2 GB or larger CompactFlash card.** The original Sharp firmware stays in NAND. Work in a shell, sketch with the stylus or pick up a book where you left off. All three work offline.
+**reTTYx Z860 is a pocket desktop for the Sharp Zaurus SL-C860.** This 2003 clamshell has a 400 MHz PXA255, 64 MB of RAM and a 640×480 touchscreen. Keep a couple of shells open, jot down a note with the stylus or pick up a book where you left off. It all works offline.
 
-In builds from 1.0.1, run `rettyfetch` in Terminal for a system summary. Use `NO_COLOR=1 rettyfetch` for plain text.
+Built on the NetBSD 10.2 zaurus port, reTTYx boots from a **2 GB or larger CompactFlash card** through Sharp Linux. The original firmware stays in NAND. A small FAT16 partition lets you move files between the Zaurus and a Mac or PC.
+
+**Stable image 1.0** includes Desktop 3.2 and the W33 kernel. The [1.0.1 changes](#rettyfetch) are available on `main`.
 
 | Home | Personal |
 |---|---|
 | ![Home with five navigation tabs](docs/screenshots/desktop.png) | ![Eight applications including Pen and Books](docs/screenshots/personal.png) |
 
+## What's on the card
+
+- **Desktop** · Switch between a tabbed terminal and a stylus-friendly file manager. Session Manager remembers which apps to reopen after a reboot.
+- **Personal** · Sketch on plain, ruled or squared paper, export pages as BMP, or keep typed notes, contacts, a calendar and a to-do list.
+- **Books** · Read TXT, FB2 and DRM-free text EPUBs. Bookmark a page or send a passage to Notes.
+- **Maps and tools** · Browse offline MBTiles maps, load GPX tracks and try the Lua console in Pocket UNIX.
+- **Media** · View photos and play MP3, WAV and tracker music (MOD, XM, S3M and IT).
+- **Games** · Play Freedoom, save and resume NES games, or use the stylus in Fallout 1 CE. **Menu** acts as a right click. Supply your own NES ROMs and Fallout data.
+
 ## Desktop 3.2 and W33 sleep
 
 - Press **P** to open **Personal**, then **7** for Pen or **8** for Books. **D** and **L** open them directly from the desktop.
 - **−** minimizes a window and **×** closes it. Return to an app from **Running**. Open Session Manager with **C → 3** or Power Center with **C → 5**.
-- **On battery**, close the lid for three seconds to suspend. Open it and press **Power** to resume. Leave the SD slot empty and keep CF inserted while asleep.
+- **[Sleep on battery](#sleep-on-the-sl-c860)** · Close the lid for three seconds to suspend. Open it and press **Power** to resume. Leave the SD slot empty and keep CF inserted while asleep.
 - In **Terminal**, use **Tab** for shell completion, **Ctrl+T** for a new tab and **Ctrl+N/P** to switch tabs.
 
 ## Screenshots
@@ -41,7 +52,21 @@ Captured in QEMU. Its separate kernel shows auto sleep as unavailable in Power C
 
 [Earlier NES photo on the SL-C860](docs/screenshots/nes.jpg) · [Doom](docs/screenshots/doom.png) · [Fallout 1](docs/screenshots/fallout.png). These examples use separately supplied game data.
 
-## What's Implemented
+## rettyfetch
+
+**1.0.1 preview** · Run `rettyfetch` in Terminal for a hardware summary, memory usage including cache, battery level and uptime. Use `NO_COLOR=1 rettyfetch` for plain text. The new kernels also omit the build account, host, directory and timestamp from `uname -a`.
+
+![rettyfetch running in QEMU on the emulated SL-C3000](docs/screenshots/rettyfetch.png)
+
+This screenshot shows QEMU. On the SL-C860 the utility identifies the PXA255 and ATI Imageon W100.
+
+## Sleep on the SL-C860
+
+On my SL-C860 with a 900 mAh battery, the gauge barely moves overnight. With W33 I can close the lid and come back to the same terminal session and folder in Files. The shutdown timer during sleep is off by default. Low-battery protection stays active.
+
+The earlier W32 test completed all 52 steps with **8 hours of accumulated sleep** and periodic wake-ups. The raw battery reading went from 215 to 213. Those are ADC counts. The test did not measure a percentage or a current. [Power settings and test notes](docs/POWER.md)
+
+## Technical details
 
 - **Kernel & Hardware (`ZAURUS_C860`):**
   - Safe booting from Sharp Linux 2.4 via patched `zbsdmod.o` + `zboot` (no NAND reflashing).
@@ -53,12 +78,8 @@ Captured in QEMU. Its separate kernel shows auto sleep as unavailable in Power C
   - `zapm` battery ADC (MAX1111), A/C charging control with temperature/voltage checks,
     critical-battery auto-shutdown, and `zaurus_c860_poweroff()` via the Sharp boot loader.
   - `zaudio` (WM8731) 44.1 kHz audio with `pxa2x0_dmac_abort_xfer` fix.
-- **Desktop, Apps & Power Saving:**
-  - `pda_home` (X11/wsfb + `ctwm`) with 6 cards: Games (`pda_games` with `.game` descriptors,
-    favourites and recent list), Music (`pda_player` streaming MP3/WAV), Terminal
-    (tmux tabs and ksh completion), Files (stylus browser and `nnn` 4.9),
-    Settings and Power with shutdown confirmation.
-  - `pda_idle` daemon for backlight dimming/off and idle auto-shutdown.
+- **Desktop** · `pda_home` runs on X11/wsfb and ctwm. Terminal uses tmux and ksh. The `pda_idle` daemon controls the backlight and sleep policy.
+
 - **Games & Graphics Performance:**
   - Direct W100 framebuffer output for SDL 1.2 and SDL 2 (`SDL_zaurusfb.c`), writing only
     changed 32-bit words.
@@ -80,9 +101,7 @@ Captured in QEMU. Its separate kernel shows auto sleep as unavailable in Power C
 
 ## Status
 
-A hobby project. It runs on the author's own C860 and is used there. Many parts were
-first written and tested in QEMU, which emulates a different Zaurus (SL-C3000:
-PXA270, other screen and keyboard).
+Hardware results come from one SL-C860. The emulator uses a separate kernel for the SL-C3000.
 
 | | On a real SL-C860 | In QEMU |
 |---|---|---|
@@ -143,7 +162,7 @@ The public image uses UTC and includes no commercial game data. You can add your
      — NetBSD copies them to `/games/fallout1/` and applies the Zaurus configs
      (`FALLOUT.CFG`, `F1_RES.INI`).
    - **Music:** put `.mp3` or `.wav` files into `music/` on the FAT partition; the
-     Music card (4) plays them directly from there.
+     Media card (4) plays them directly from there.
    - **Saved games:** if migrating from another card, put `saves.tgz` into `inbox/`.
    - **Time zone & preferences:** open the **Settings** card (5) on the desktop to set
      your time zone, clock, brightness and idle timeouts.
@@ -222,12 +241,11 @@ gamedata/      your own game data for the home build (not in git)
 
 ## How it was made
 
-This project was written together with Claude (Anthropic's AI model) in Claude
-Code: the commits say so (`Co-Authored-By`), and `CLAUDE.md` holds the notes the
-model works from. The owner of the device tested every build on the real Zaurus.
-NetBSD's commit guidelines do not accept code generated this way without prior
-approval, so the patches in `patches/` are offered here as they are, not as
-contributions to NetBSD. The bugs they fix are described in `patches/README.md`.
+I built the desktop around X11, wsfb and ctwm. Most of the UI is written in C using Xlib. I used Claude Code and OpenAI Codex to help write code and tests and to work through kernel logs.
+
+I ran boot, desktop and application tests in QEMU on a MacBook. QEMU's `spitz` machine emulates an SL-C3000 with a different CPU, display and keyboard. I tested charging, audio, the W100 and suspend on my SL-C860. Without a serial cable, that meant a lot of trips between the two machines with a CF card.
+
+The [kernel patches](patches/README.md) are maintained here as part of reTTYx. If you try a fresh card on another SL-C860, please report how the first boot goes and include the exact model of any working SD card.
 
 ## Licence
 
