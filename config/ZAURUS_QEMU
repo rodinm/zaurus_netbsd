@@ -14,6 +14,9 @@ include 	"arch/zaurus/conf/GENERIC"
 no ident
 ident 		"ZAURUS_QEMU"
 
+# Omit the builder, hostname, timestamp and object directory from uname.
+makeoptions NVFLAGS="-R"
+
 # Symbols for DDB (ps, bt/a, show all tstiles) — needed to debug boot hangs.
 makeoptions	COPY_SYMTAB=1
 

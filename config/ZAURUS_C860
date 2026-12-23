@@ -12,6 +12,9 @@ include 	"arch/zaurus/conf/C700"	# GENERIC minus PXA270, lcd0, scoop1;
 no ident
 ident 		"ZAURUS_C860"
 
+# Omit the builder, hostname, timestamp and object directory from uname.
+makeoptions NVFLAGS="-R"
+
 # Symbols for DDB (ps, bt/a, show all tstiles) — needed to debug boot hangs.
 makeoptions	COPY_SYMTAB=1
 

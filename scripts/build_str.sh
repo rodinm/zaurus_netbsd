@@ -119,6 +119,7 @@ for machine in "$@"; do
         done
         cp "$z/conf/$name" "$z/conf/${name}_W21"
         name=${name}_W21
+        printf 'no ident\nident "%s"\n' "$name" >> "$z/conf/$name"
     elif [[ ${W33:-} == yes ]]; then
         [[ $1 == C860_W100 && -z ${RAM24:-} ]] || exit 2
         patch -s -F 0 -o "$z/w33_zkbdmap.h" "$src/sys/arch/zaurus/dev/zkbdmap.h" < experimental/str/w33-zkbdmap.h.patch
@@ -126,7 +127,7 @@ for machine in "$@"; do
         mv "$z/w33_zkbd.c" "$z/str_zkbd.c"
         cp "$z/conf/$name" "$z/conf/${name}_W33"
         name=${name}_W33
-        printf 'no ident\nident "RETTYX_W33"\n' >> "$z/conf/$name"
+        printf 'no ident\nident "RETTYX_W33-1.0.1"\n' >> "$z/conf/$name"
         printf '#define WLAB 33\n#define W33 1\n#define W30_CF 1\n' > "$z/str.new"
         cat "$z/str.c" >> "$z/str.new"
         mv "$z/str.new" "$z/str.c"

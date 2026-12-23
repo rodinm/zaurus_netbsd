@@ -1,3 +1,9 @@
+## 1.0.1 · Terminal
+
+Run `rettyfetch` to see the device, memory usage including cache, battery and uptime. Output uses plain text when redirected. The W33, W21 and recovery kernels now omit the build account, hostname, directory and timestamp from `uname -a`.
+
+Команда `rettyfetch` показывает модель КПК, занятую память с учётом кеша, заряд батареи и время работы. При записи в файл цвет отключается. На W33, W21 и резервном ядре `uname -a` больше не показывает имя пользователя, компьютер, каталог и время сборки.
+
 ## Desktop 3.2 · W33
 
 **Close the lid on battery power, then press Power to pick up where you left off.** W33 is now the default kernel for the Sharp Zaurus SL-C860. Leave SD out and keep CF inserted. The default lid delay is three seconds. Use **C → 5** to review the power profile, timers and last wake event.

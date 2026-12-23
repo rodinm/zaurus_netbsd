@@ -4,6 +4,8 @@
 
 **NetBSD 10.2 on a 2 GB or larger CompactFlash card.** The original Sharp firmware stays in NAND. Work in a shell, sketch with the stylus or pick up a book where you left off. All three work offline.
 
+In builds from 1.0.1, run `rettyfetch` in Terminal for a system summary. Use `NO_COLOR=1 rettyfetch` for plain text.
+
 | Home | Personal |
 |---|---|
 | ![Home with five navigation tabs](docs/screenshots/desktop.png) | ![Eight applications including Pen and Books](docs/screenshots/personal.png) |

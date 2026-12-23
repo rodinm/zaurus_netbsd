@@ -166,6 +166,16 @@ class TestZaurusQemuBoot(unittest.TestCase):
         self.assertEqual(got["GLX"], 0, "GLX was loaded")
         self.assertEqual(got["POWERD"], 1, "powerd (power key) is not running")
 
+    def test_05d_system_summary(self):
+        ok, out = self.vm.exec_command("uname -a; NO_COLOR=1 rettyfetch", timeout=20)
+        self.assertTrue(ok, out)
+        self.assertRegex(out, r"NetBSD 10\.2 \(ZAURUS_QEMU\) zaurus")
+        self.assertIn("reTTYx  Z860  1.0.1", out)
+        self.assertIn("QEMU spitz", out)
+        self.assertRegex(out, r"Memory +\d+ / 64 MiB")
+        self.assertRegex(out, r"Uptime +\d+h \d\dm")
+        self.assertNotIn("Imageon", out)
+
     def test_06_xorg_and_fontconfig_environment(self):
         """Verify Xorg binary, font directories, and fontconfig configuration on installed rootfs."""
         import time

@@ -1192,6 +1192,9 @@ install -m 755 "${ROOT_DIR}/apps/pda/pda-shell" "${ROOTFS_DIR}/usr/bin/pda-shell
 install -m 644 "${ROOT_DIR}/apps/pda/pda-tmux.conf" "${ROOTFS_DIR}/etc/pda-tmux.conf"
 install -m 644 "${ROOT_DIR}/apps/pda/pda-ksh" "${ROOTFS_DIR}/etc/pda-ksh"
 
+"${ROOT_DIR}/scripts/cross-cc.sh" -Os -Wall -Wextra -s \
+    -o "${ROOTFS_DIR}/usr/bin/rettyfetch" "${ROOT_DIR}/apps/tools/rettyfetch.c"
+
 for tool in pda-power pda-session; do
     install -m 755 "${ROOT_DIR}/apps/tools/$tool" "${ROOTFS_DIR}/usr/bin/$tool"
 done

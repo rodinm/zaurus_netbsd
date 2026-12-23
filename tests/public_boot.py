@@ -54,8 +54,11 @@ def check():
         'zbsdmod.o':'build/obj/sys/arch/zaurus/stand/zbsdmod/zbsdmod.o',
     }.items():
         assert files[name] == Path(path).read_bytes(), name
-    assert b'RETTYX_W33' in files['netbsd.w33']
-    assert b'ZAURUS_C860_STR_W100_W21' in files['netbsd.w21']
+    # Exact newvers strings catch the default user@host:build-directory suffix.
+    for name, ident in [('netbsd.w33', 'RETTYX_W33-1.0.1'),
+                        ('netbsd.w21', 'ZAURUS_C860_STR_W100_W21'),
+                        ('netbsd', 'ZAURUS_C860')]:
+        assert f'NetBSD 10.2 ({ident})\n\x00'.encode() in files[name], name
     assert files['w33.new'] == files['w33.go'] == b'W33\n'
     assert not {'w33.try','w33.ok','w33.off','w21.off','noauto'} & files.keys()
     for grow in (False, True):
